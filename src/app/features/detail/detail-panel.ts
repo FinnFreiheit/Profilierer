@@ -561,7 +561,9 @@ export class DetailPanel {
   protected toggleEntfernt(): void {
     const ex = this.state.exclStatus();
     if (!ex) {
-      this.toast.show('Kein Status mit Wirkung „ausgeschlossen" konfiguriert (siehe „Status…").');
+      this.toast.show(
+        'Kein Status mit Wirkung „ausgeschlossen" konfiguriert (siehe ⋯ › „Antworten anpassen…").',
+      );
       return;
     }
     const path = this.path();
@@ -722,6 +724,7 @@ export class DetailPanel {
   }
 
   protected loescheHinweis(id: string): void {
+    if (!confirm('Hinweis löschen? Das lässt sich nicht zurücknehmen.')) return;
     void this.hinweisSchreiben(this.hinweise.loeschen(id));
   }
 

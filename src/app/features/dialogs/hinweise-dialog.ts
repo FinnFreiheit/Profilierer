@@ -135,6 +135,7 @@ export class HinweiseDialog {
   }
 
   protected loesche(id: string): void {
+    if (!confirm('Hinweis löschen? Das lässt sich nicht zurücknehmen.')) return;
     void this.melde(this.hinweise.loeschen(id));
   }
 

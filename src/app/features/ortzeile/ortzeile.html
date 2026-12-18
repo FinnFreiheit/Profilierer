@@ -5,6 +5,13 @@
 -->
 <div id="ortzeile" class="kopfleiste ortzeile">
   <app-message-picker></app-message-picker>
+  <!-- Die Schemaversion gehoert zum Ort: dieselbe Nachricht sieht in 3.6.2
+       anders aus als in 4.0.0. -->
+  @if (version()) {
+    <span class="pill versionPill" [title]="'Grundlage: XJustiz ' + version()"
+      >XJustiz {{ version() }}</span
+    >
+  }
   <span class="spacer"></span>
   <app-search></app-search>
 

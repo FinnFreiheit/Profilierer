@@ -471,6 +471,10 @@ export class App implements OnInit {
     const t = e.target as HTMLElement | null;
     if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) && !istZweigWahl(t)) return;
     if (document.querySelector('dialog[open]')) return;
+    // Offener Nachrichtenwaehler oder offenes Menue: wer dort tippt, meint das
+    // Panel. Ohne diese Pruefung setzte „z" hinter dem Panel eine Antwort am
+    // ausgewaehlten Element — unbemerkt und per Autosave gesichert.
+    if (document.querySelector('#msgPanel.open, .menuPanel')) return;
     // Diese Tastatur gehoert dem Baum-Editor. `selItem` bleibt beim Verlassen
     // stehen (der Rueckweg raeumt nur die Ansicht), und ohne diese Pruefung
     // setzte "z" in der Bibliothek eine Antwort an einem Element, das dort

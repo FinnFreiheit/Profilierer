@@ -185,6 +185,11 @@ describe('ValueService.placeholderFor', () => {
       // Filterung der Werteliste (#38) waere er sonst voellig unauffaellig.
       expect(svc.wertProblem(node, 'FR')).toContain('nicht freigegeben');
       expect(svc.wertProblem(node, 'DE')).toBeNull();
+      // Freitext-Pflege extern gefuehrter Listen: „Code — Bezeichnung". Verglichen
+      // wird der Code, nicht die ganze Zeile.
+      state.setElementProfile('m/staat', { werte: ['FR — Frankreich'] });
+      expect(svc.wertProblem(node, 'FR')).toBeNull();
+      expect(svc.wertProblem(node, 'DE')).toContain('nicht freigegeben');
       // Ohne Einschraenkung bleibt alles aus der Liste zulaessig.
       state.setElementProfile('m/staat', { werte: undefined });
       expect(svc.wertProblem(node, 'FR')).toBeNull();

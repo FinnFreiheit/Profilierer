@@ -126,6 +126,7 @@ export class InstanceExportService {
    * nicht schema-valide, die der Anwender voellig richtig gebaut hatte.
    */
   private patchChoice(node: TreeNode, xmlEl: Element, cursor: Cursor, depth: number): void {
+    if (this.auswahlBleibtLeer(node, xmlEl)) return;
     const zweig = this.zweigWahl(node, xmlEl);
     const behalten = new Set(zweig ? this.zweigNamen(zweig) : []);
     for (const c of node.children ?? [])
@@ -175,6 +176,29 @@ export class InstanceExportService {
     const imDok = (x: TreeNode): boolean =>
       !!xmlEl && this.zweigNamen(x).some((n) => byName(xmlEl, n).length > 0);
     return belegt.find(imDok) ?? offen.find(imDok) ?? belegt[0] ?? offen[0]!;
+  }
+
+  /**
+   * Eine **optionale** Auswahl (`<xs:choice minOccurs="0">`), die niemand
+   * belegt hat: kein Zweig steht im Dokument, keiner ist ausdruecklich gewaehlt
+   * und keiner traegt einen Wert. Dann entsteht auch keiner — sonst schriebe der
+   * getreue Re-Export ungefragt den ersten Zweig mit einem Platzhalter in eine
+   * Nachricht, an der an dieser Stelle niemand etwas geaendert hat (im
+   * Standard: `Type.VSTR.Beteiligter.Zusatz`, `Type.STRAF.OWI.Bussgeldkatalog`).
+   *
+   * Nur die unbenannte Gruppe traegt das `minOccurs` der Auswahl. Ein benanntes
+   * Auswahl-Element (`auswahl_*`) entsteht gar nicht erst, wenn es optional und
+   * unbelegt ist (`patchElement`/`needsGenerate`) — gibt es das Element, braucht
+   * es seinen Zweig.
+   */
+  private auswahlBleibtLeer(node: TreeNode, xmlEl: Element | null): boolean {
+    if (!node.synthetic || node.min !== '0') return false;
+    return !(node.children ?? []).some((x) => {
+      const wirkung = this.state.wirkungOf(x.path);
+      if (wirkung === 'ausgeschlossen') return false;
+      if (wirkung === 'pflicht' || this.hasModelContent(x.path)) return true;
+      return !!xmlEl && this.zweigNamen(x).some((n) => byName(xmlEl, n).length > 0);
+    });
   }
 
   /**
@@ -399,6 +423,7 @@ export class InstanceExportService {
    * wahr, und der im Modell befüllte Zweig hatte keine Chance.
    */
   private generateChoice(node: TreeNode, el: Element, cursor: Cursor, depth: number): void {
+    if (this.auswahlBleibtLeer(node, null)) return;
     const b = this.zweigWahl(node, null);
     if (!b) return;
     if (b.synthetic) {

@@ -95,6 +95,7 @@ export class Search {
   /** Nachrichten-Treffer verhaelt sich wie der Nachrichtenwaehler (MessagePicker.select). */
   protected waehleNachricht(name: string): void {
     this.close();
+    if (!this.nav.darfNachrichtWechseln(name)) return;
     this.nav.loadMessage(name);
     if (!this.state.schemaView()) this.nav.prefillMandatoryStatus();
   }

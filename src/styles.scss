@@ -1043,6 +1043,15 @@ app-crumbs {
 .box.auspBox:hover .delBtn {
   display: block;
 }
+/* Die eingeblendeten Knöpfe liegen absolut über der Titelzeile — sonst
+   verdeckt das ✕ den Aufklapp-Knopf und den Zähler. Die Zeile macht Platz. */
+.box:hover:has(> .hideBtn) > .bt,
+.box.excluded:has(> .hideBtn) > .bt {
+  padding-right: 22px;
+}
+.box:hover:has(> .dupBtn) > .bt {
+  padding-right: 48px;
+}
 /* Auf-/Zuklappen: im Ruhezustand nur das Zeichen — der Rahmen erscheint erst,
    wenn der Kasten unter dem Zeiger liegt oder ausgewählt ist. */
 .togBtn {
@@ -5080,6 +5089,11 @@ input.kopfName:focus {
   display: flex;
   flex: 0 1 auto;
   min-width: 0;
+}
+.ortzeile .versionPill {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
 }
 .ortzeile app-search {
   display: flex;

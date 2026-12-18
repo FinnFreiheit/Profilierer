@@ -17,7 +17,7 @@ const dateien = (...namen) => namen.map((n) => ({ name: n, text: `<!-- ${n} -->`
 async function start(t) {
   const db = openDb(':memory:');
   const app = createApp(db);
-  const srv = app.listen(0);
+  const srv = app.listen(0, '127.0.0.1');
   await new Promise((res) => srv.once('listening', res));
   const base = `http://127.0.0.1:${srv.address().port}/api`;
   t.after(() => {

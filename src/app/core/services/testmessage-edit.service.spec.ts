@@ -115,6 +115,7 @@ describe('TestmessageEditService', () => {
           provide: TestmessageAutosaveService,
           useValue: {
             flush: async () => {},
+            flushNotfallkopien: async () => {},
             sitzungBeginnt: () => {},
             explizitGespeichert: () => {},
           },

@@ -461,3 +461,95 @@ describe('InstanceExportService — auswahl_beteiligter (Form des GDS)', () => {
     expect(doc.getElementsByTagName('bezeichnung.aktuell')[0]?.textContent).toBe('Muster GmbH');
   });
 });
+
+// Befund aus dem Uebergabe-Review: bei `<xs:choice minOccurs="0">` schrieb der
+// getreue Re-Export ungefragt den ersten Zweig mit einem Platzhalter — in eine
+// Nachricht, an der an dieser Stelle niemand etwas geaendert hatte. Im Standard
+// trifft das `Type.VSTR.Beteiligter.Zusatz` und `Type.STRAF.OWI.Bussgeldkatalog`.
+describe('InstanceExportService: optionale Auswahl', () => {
+  const XSD_OPT = `<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" version="3.6.2">
+  <xs:element name="nachricht.test.0002" type="Type.Opt.Root"/>
+  <xs:complexType name="Type.Opt.Root"><xs:sequence>
+    <xs:element name="vorname" type="xs:string"/>
+    <xs:element name="zusatz" type="Type.Opt.Zusatz"/>
+    <xs:element name="eintrag" type="Type.Opt.Zusatz" minOccurs="0" maxOccurs="unbounded"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="Type.Opt.Zusatz"><xs:sequence>
+    <xs:element name="bezeichnung" type="xs:string"/>
+    <xs:choice minOccurs="0">
+      <xs:element name="handelndUnter" type="xs:string"/>
+      <xs:element name="namenszusatz" type="xs:string"/>
+    </xs:choice>
+  </xs:sequence></xs:complexType>
+</xs:schema>`;
+
+  const QUELLE = `<?xml version="1.0" encoding="UTF-8"?>
+<nachricht.test.0002 xmlns="http://www.xjustiz.de">
+  <vorname>Max</vorname>
+  <zusatz><bezeichnung>ohne Auswahl</bezeichnung></zusatz>
+  <eintrag><bezeichnung>mit Auswahl</bezeichnung><namenszusatz>GmbH</namenszusatz></eintrag>
+  <eintrag><bezeichnung>zweiter</bezeichnung></eintrag>
+</nachricht.test.0002>`;
+
+  const N = 'nachricht.test.0002';
+  let imp: InstanceImportService;
+  let exp: InstanceExportService;
+  let state: StateService;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: CodelistService, useValue: { ensureUsedCodelists: () => Promise.resolve() } },
+      ],
+    });
+    imp = TestBed.inject(InstanceImportService);
+    exp = TestBed.inject(InstanceExportService);
+    state = TestBed.inject(StateService);
+    const dom = new DOMParser().parseFromString(XSD_OPT, 'application/xml');
+    const docs: XsdDoc[] = [{ file: 'xjustiz_0000_test.xsd', dom }];
+    state.idx.set(TestBed.inject(XsdParserService).buildIndexFrom(docs).idx);
+    imp.importXml(QUELLE, 'quelle.xml');
+  });
+
+  const bau = (): Document =>
+    new DOMParser().parseFromString(
+      exp.buildInstanceXml(state.messageEdit()!, false),
+      'application/xml',
+    );
+  /** Kindnamen des n-ten Elements `name`. */
+  const kinder = (doc: Document, name: string, n = 0): string[] =>
+    Array.from(doc.getElementsByTagName(name)[n]!.children).map((c) => c.localName);
+
+  it('laesst eine unbelegte optionale Auswahl leer, wenn anderswo etwas geaendert wird', () => {
+    state.setElementProfile(`${N}/vorname`, { beispiel: 'Erika' });
+    const doc = bau();
+
+    expect(doc.getElementsByTagName('vorname')[0]!.textContent).toBe('Erika');
+    expect(kinder(doc, 'zusatz')).toEqual(['bezeichnung']);
+  });
+
+  it('behaelt den Zweig, der in der Quelle steht', () => {
+    state.setElementProfile(`${N}/vorname`, { beispiel: 'Erika' });
+
+    expect(kinder(bau(), 'eintrag')).toEqual(['bezeichnung', 'namenszusatz']);
+  });
+
+  it('schreibt den Zweig, den der Anwender befuellt', () => {
+    state.setElementProfile(`${N}/zusatz/_auswahl/namenszusatz`, { beispiel: 'e. K.' });
+    const zusatz = bau().getElementsByTagName('zusatz')[0]!;
+
+    expect(Array.from(zusatz.children).map((c) => `${c.localName}=${c.textContent}`)).toEqual([
+      'bezeichnung=ohne Auswahl',
+      'namenszusatz=e. K.',
+    ]);
+  });
+
+  it('erzeugt auch in einem neuen Vorkommen keinen Zweig von sich aus', () => {
+    state.addAusp(`${N}/eintrag`, 'Vorkommen 3');
+    const doc = bau();
+
+    expect(doc.getElementsByTagName('eintrag').length).toBe(3);
+    expect(kinder(doc, 'eintrag', 2)).toEqual(['bezeichnung']);
+  });
+});

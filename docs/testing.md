@@ -20,7 +20,10 @@ npm run test:server
 
 - Delegiert an `server/package.json` (`node --test`): `server/profiles.test.js` und `server/testmessages.test.js` laufen gegen eine **In-Memory-SQLite** (`openDb(':memory:')`) — kein laufender Server, kein Netz, keine Datei-DB nötig.
 - **HTTP-Naht:** `server/abnahme.test.js` und `server/hinweise.test.js` montieren die echten Router samt Auth per `createApp(db)` in eine In-Process-Express-App auf einem Ephemeral-Port und sprechen sie per `fetch` an — geprüft wird ausschließlich extern beobachtbares Verhalten (Status, JSON). `hinweise.test.js` deckt den Hinweis-Endpunktsatz, den Schutz gegen Löschen durch ein Volldokument-Schreiben, das Verwerfen eingeschleuster Hinweisfelder, Import/Duplizieren/Versionen und die Start-Migration ab ([ADR 0014](adr/0014-hinweise-eigene-ressource.md)).
+- **Härtung:** `server/haertung.test.js` hält die Befunde des Übergabe-Reviews (26.12.18) fest: Kopffelder unter `/api`, kein Import an der Abnahme vorbei, Dateinamen im ZIP, nicht wohlgeformte XML als Befund, gefächerte Einbindungen ohne exponentiellen Aufwand.
+- Die HTTP-Tests lauschen auf `127.0.0.1` (`listen(0, '127.0.0.1')`), nicht auf allen Schnittstellen — sonst kann ein fremder Prozess, der denselben Zufallsport nur auf der Schleife hält, die Anfragen abfangen (sporadisches `404`).
 - Einmalige Vorbereitung: `cd server && npm install` (better-sqlite3 ist nativ).
+- **macOS:** meldet Karma `ChromeHeadless has not captured in 60000 ms`, wartet Chrome for Testing meist auf eine Schlüsselbund-Abfrage des Systems. Die Abfrage beantworten oder Chrome über `CHROME_BIN` mit `--use-mock-keychain` starten (kleines Wrapper-Skript). Die CI (Ubuntu) ist nicht betroffen.
 - Die Frontend-Unit-Tests (`test:ci`, Karma) und die Server-Tests (node:test) sind bewusst getrennt; die vollständige Prüfkette ist `npm run test:ci && npm run test:server`.
 
 **Abgedeckt** (Spec-Dateien neben den Quellen):

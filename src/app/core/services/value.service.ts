@@ -512,7 +512,7 @@ export class ValueService {
       // Ein leeres Array ("keine zugelassen") ist ein Widerspruch der
       // Profilierung und wird beim Start gemeldet, nicht am Feld.
       const frei = this.state.werteOf(n.path);
-      if (frei && frei.length && !frei.includes(w))
+      if (frei && frei.length && !frei.some((e) => codeAus(e) === w))
         return `„${w}" ist in dieser Profilierung nicht freigegeben`;
       return null;
     }

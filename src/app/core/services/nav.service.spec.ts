@@ -63,6 +63,34 @@ describe('NavService — Schema-Ansicht (US "Schema ansehen")', () => {
     expect(state.activeProfileId()).toBeNull();
   });
 
+  describe('darfNachrichtWechseln', () => {
+    it('fragt nicht, solange nichts Gespeichertes offen ist', () => {
+      const frage = spyOn(window, 'confirm');
+      expect(nav.darfNachrichtWechseln('nachricht.neu')).toBeTrue();
+      nav.openSchemaView();
+      expect(nav.darfNachrichtWechseln('nachricht.neu')).toBeTrue();
+      expect(frage).not.toHaveBeenCalled();
+    });
+
+    it('fragt bei offener Profilierung und nennt sie beim Namen', () => {
+      state.activeProfileId.set('p1');
+      state.msgName.set('nachricht.alt');
+      state.meta.set({ name: 'NJ1' });
+      const frage = spyOn(window, 'confirm').and.returnValues(false, true);
+      expect(nav.darfNachrichtWechseln('nachricht.neu')).toBeFalse();
+      expect(nav.darfNachrichtWechseln('nachricht.neu')).toBeTrue();
+      expect(frage.calls.first().args[0]).toContain('„NJ1“ wird dabei geleert');
+    });
+
+    it('dieselbe Nachricht noch einmal zu waehlen leert die Profilierung nicht', () => {
+      state.activeProfileId.set('p1');
+      state.msgName.set('nachricht.alt');
+      const frage = spyOn(window, 'confirm');
+      expect(nav.darfNachrichtWechseln('nachricht.alt')).toBeFalse();
+      expect(frage).not.toHaveBeenCalled();
+    });
+  });
+
   it('loadMessage ausserhalb der Schema-Ansicht setzt den Modus nicht', () => {
     nav.loadMessage('nachricht.test');
     expect(state.schemaView()).toBeFalse();

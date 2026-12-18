@@ -26,6 +26,7 @@ export class Ortzeile {
   private readonly sendung = inject(SendungService);
 
   protected readonly darstellung = this.state.darstellung;
+  protected readonly version = this.state.version;
 
   /**
    * Drei Faelle, in denen es kein einzelnes XML zu zeigen gibt. Der Grund

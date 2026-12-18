@@ -243,6 +243,12 @@ export function profilesRouter(db, auth) {
   r.post('/import', (req, res) => {
     const items = req.body;
     if (!Array.isArray(items)) return res.status(400).json({ error: 'Array erwartet' });
+    // Der Import schreibt unter der mitgelieferten id — ohne diese Pruefung
+    // liesse sich ein abgenommenes Profil am Schutz von PUT vorbei ersetzen.
+    if (!auth.istAg(req) && items.some((it) => typeof it?.id === 'string' && db.abgenommen(it.id)))
+      return res
+        .status(403)
+        .json({ error: 'von der BLK-AG abgenommen — Aenderung nur mit AG-Schluessel' });
     const n = db.importAll(items);
     res.json({ imported: n });
   });

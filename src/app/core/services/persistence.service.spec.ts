@@ -455,6 +455,8 @@ describe('PersistenceService Profildatei (Schema-Erweiterungen, Hinweise)', () =
 
 describe('PersistenceService Notfallkopien', () => {
   const PREFIX = 'xjp.notfall.';
+  /** Zeitpunkt der Kopien; ergibt den Namenszusatz "(Notfallkopie 18.12. 14:05)". */
+  const TS = new Date(2026, 11, 18, 14, 5).getTime();
   const doc = (name: string): ProfileDoc => ({
     meta: { name },
     statuses: [],
@@ -462,28 +464,54 @@ describe('PersistenceService Notfallkopien', () => {
     auspraegungen: {},
     erweiterungen: {},
   });
+  const kopie = (id: string, name: string, stand: { ts?: number; basis?: number | null } = {}) =>
+    localStorage.setItem(PREFIX + id, JSON.stringify({ doc: doc(name), ts: TS, ...stand }));
 
   let upserted: { id: string; doc: ProfileDoc }[];
+  let created: ProfileDoc[];
   let toasts: string[];
-  let upsertOk: boolean;
+  let backendOk: boolean;
+  /** Index des Servers: was `entries()` nach einem `refresh` zeigt. */
+  let eintraege: { id: string; aktualisiert: number }[];
+  /** ids, deren Schreiben der Server mit 403 abweist (abgenommen). */
+  let abgenommen: Set<string>;
 
   const clearNotfall = (): void => {
     for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX)) localStorage.removeItem(k);
   };
+  const offline = (): never => {
+    throw new Error('offline');
+  };
 
   beforeEach(() => {
     upserted = [];
+    created = [];
     toasts = [];
-    upsertOk = true;
+    backendOk = true;
+    eintraege = [];
+    abgenommen = new Set();
     clearNotfall();
+    // Der Nachtrag plant bei einem Ausfall eine Wiederholung (30 s) — mit der
+    // Schein-Uhr bleibt sie im Test und feuert nicht in einen spaeteren hinein.
+    jasmine.clock().install();
     TestBed.configureTestingModule({
       providers: [
         {
           provide: ProfileStoreService,
           useValue: {
+            entries: () => eintraege,
+            refresh: async () => {
+              if (!backendOk) offline();
+            },
             upsert: async (id: string, d: ProfileDoc) => {
-              if (!upsertOk) throw new Error('offline');
+              if (!backendOk) offline();
+              if (abgenommen.has(id)) throw Object.assign(new Error('403'), { status: 403 });
               upserted.push({ id, doc: d });
+            },
+            create: async (d: ProfileDoc) => {
+              if (!backendOk) offline();
+              created.push(d);
+              return 'neu';
             },
           },
         },
@@ -492,26 +520,102 @@ describe('PersistenceService Notfallkopien', () => {
     });
   });
 
-  afterEach(clearNotfall);
+  afterEach(() => {
+    jasmine.clock().uninstall();
+    clearNotfall();
+  });
 
   it('traegt vorhandene Notfallkopien beim Start ans Backend nach und raeumt sie weg', async () => {
-    localStorage.setItem(PREFIX + 'p1', JSON.stringify({ doc: doc('Eins'), ts: 1 }));
-    localStorage.setItem(PREFIX + 'p2', JSON.stringify({ doc: doc('Zwei'), ts: 2 }));
+    eintraege = [
+      { id: 'p1', aktualisiert: 5 },
+      { id: 'p2', aktualisiert: 7 },
+    ];
+    kopie('p1', 'Eins', { basis: 5 });
+    kopie('p2', 'Zwei', { basis: 7 });
     const svc = TestBed.inject(PersistenceService);
-    await svc.flushNotfallkopien(); // Konstruktor-Flush laeuft parallel — Dedupe im Assert
-    expect([...new Set(upserted.map((u) => u.id))].sort()).toEqual(['p1', 'p2']);
+    await svc.flushNotfallkopien();
+    expect(upserted.map((u) => u.id).sort()).toEqual(['p1', 'p2']);
+    expect(created.length).toBe(0);
     expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
     expect(localStorage.getItem(PREFIX + 'p2')).toBeNull();
     expect(toasts.some((t) => t.includes('nachgetragen'))).toBeTrue();
   });
 
-  it('behaelt Notfallkopien, solange das Backend nicht erreichbar ist', async () => {
-    upsertOk = false;
-    localStorage.setItem(PREFIX + 'p1', JSON.stringify({ doc: doc('Eins'), ts: 1 }));
+  it('Altkopie ohne basis: traegt nach, solange der Server nicht juenger ist', async () => {
+    eintraege = [{ id: 'p1', aktualisiert: TS - 1 }];
+    kopie('p1', 'Eins');
+    await TestBed.inject(PersistenceService).flushNotfallkopien();
+    expect(upserted.map((u) => u.id)).toEqual(['p1']);
+  });
+
+  // Der Befund aus dem Uebergabe-Review: die alte Kopie ueberschrieb blind,
+  // was inzwischen am Serverstand weitergearbeitet worden war.
+  it('ueberschreibt keinen Eintrag, der sich seit der Kopie geaendert hat', async () => {
+    eintraege = [{ id: 'p1', aktualisiert: 9 }];
+    kopie('p1', 'Eins', { basis: 5 });
+    await TestBed.inject(PersistenceService).flushNotfallkopien();
+    expect(upserted.length).toBe(0);
+    expect(created.map((d) => d.meta.name)).toEqual(['Eins (Notfallkopie 18.12. 14:05)']);
+    expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
+    expect(toasts.some((t) => t.includes('passte nicht mehr'))).toBeTrue();
+  });
+
+  it('legt eine geloeschte Profilierung nicht unter der alten id wieder an', async () => {
+    kopie('weg', 'Geloescht', { basis: 5 });
+    await TestBed.inject(PersistenceService).flushNotfallkopien();
+    expect(upserted.length).toBe(0);
+    expect(created.map((d) => d.meta.name)).toEqual(['Geloescht (Notfallkopie 18.12. 14:05)']);
+  });
+
+  it('inzwischen abgenommen (403): die Kopie wird eine eigene Profilierung', async () => {
+    eintraege = [{ id: 'p1', aktualisiert: 5 }];
+    abgenommen.add('p1');
+    kopie('p1', 'Eins', { basis: 5 });
+    await TestBed.inject(PersistenceService).flushNotfallkopien();
+    expect(created.length).toBe(1);
+    expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
+  });
+
+  it('behaelt Notfallkopien, solange das Backend nicht erreichbar ist, und wiederholt den Nachtrag', async () => {
+    backendOk = false;
+    eintraege = [{ id: 'p1', aktualisiert: 5 }];
+    kopie('p1', 'Eins', { basis: 5 });
     const svc = TestBed.inject(PersistenceService);
     await svc.flushNotfallkopien();
+    await svc.flushNotfallkopien();
     expect(localStorage.getItem(PREFIX + 'p1')).not.toBeNull();
-    expect(toasts.some((t) => t.includes('Notfallkopie vorhanden'))).toBeTrue();
+    // Gemeldet wird der Ausfall einmal, nicht bei jedem Versuch.
+    expect(toasts.filter((t) => t.includes('Notfallkopie vorhanden')).length).toBe(1);
+
+    backendOk = true;
+    jasmine.clock().tick(30_000);
+    await svc.flushNotfallkopien();
+    expect(upserted.map((u) => u.id)).toEqual(['p1']);
+    expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
+  });
+
+  it('laesst die Kopie der offenen Profilierung dem Autosave — ausser sie ist gemeint', async () => {
+    eintraege = [{ id: 'p1', aktualisiert: 5 }];
+    kopie('p1', 'Eins', { basis: 5 });
+    const svc = TestBed.inject(PersistenceService);
+    await svc.flushNotfallkopien(); // Lauf aus dem Konstruktor abwarten
+    upserted = [];
+    kopie('p1', 'Eins', { basis: 5 });
+    TestBed.inject(StateService).activeProfileId.set('p1');
+
+    await svc.flushNotfallkopien();
+    expect(upserted.length).toBe(0);
+    expect(localStorage.getItem(PREFIX + 'p1')).not.toBeNull();
+
+    await svc.flushNotfallkopien('p1');
+    expect(upserted.map((u) => u.id)).toEqual(['p1']);
+  });
+
+  it('verwirft eine unlesbare Kopie, statt bei jedem Start an ihr zu scheitern', async () => {
+    localStorage.setItem(PREFIX + 'kaputt', '{nicht json');
+    await TestBed.inject(PersistenceService).flushNotfallkopien();
+    expect(localStorage.getItem(PREFIX + 'kaputt')).toBeNull();
+    expect(upserted.length + created.length).toBe(0);
   });
 
   it('ohne Notfallkopien: kein Nachtrag, kein Toast', async () => {
@@ -519,6 +623,146 @@ describe('PersistenceService Notfallkopien', () => {
     await svc.flushNotfallkopien();
     expect(upserted.length).toBe(0);
     expect(toasts.length).toBe(0);
+  });
+});
+
+describe('PersistenceService Notfallkopien beim Oeffnen und im Autosave', () => {
+  const PREFIX = 'xjp.notfall.';
+  const NACH_ENTPRELLUNG = 900;
+  const WIEDERHOLUNG = 5100;
+
+  const doc = (name: string): ProfileDoc => ({
+    meta: { name, nachricht: 'nachricht.test.0001', xjustizVersion: '3.6.2' },
+    statuses: [],
+    elemente: {},
+    auspraegungen: {},
+    erweiterungen: {},
+  });
+
+  let ablauf: string[];
+  let upserted: ProfileDoc[];
+  let created: ProfileDoc[];
+  let schreibenOk: boolean;
+  /** `create` wird abgewiesen — so bleibt eine fremde Kopie unaufloesbar liegen. */
+  let anlegenAbgewiesen: boolean;
+  let svc: PersistenceService;
+  let state: StateService;
+
+  const clearNotfall = (): void => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX)) localStorage.removeItem(k);
+  };
+
+  async function entprellen(): Promise<void> {
+    TestBed.tick();
+    jasmine.clock().tick(NACH_ENTPRELLUNG);
+    await svc.flushAutosave();
+  }
+
+  beforeEach(async () => {
+    ablauf = [];
+    upserted = [];
+    created = [];
+    schreibenOk = true;
+    anlegenAbgewiesen = false;
+    clearNotfall();
+    jasmine.clock().install();
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ProfileStoreService,
+          useValue: {
+            entries: () => [{ id: 'p1', aktualisiert: 5 }],
+            refresh: async () => {},
+            load: async (id: string) => {
+              ablauf.push('load:' + id);
+              // Der Server liefert, was zuletzt geschrieben wurde.
+              return upserted.at(-1) ?? doc('Serverstand');
+            },
+            upsert: async (id: string, d: ProfileDoc) => {
+              if (!schreibenOk) throw new Error('offline');
+              ablauf.push('upsert:' + id);
+              upserted.push(d);
+            },
+            create: async (d: ProfileDoc) => {
+              if (anlegenAbgewiesen) throw Object.assign(new Error('413'), { status: 413 });
+              created.push(d);
+              return 'neu';
+            },
+            createVersion: async () => ({ skipped: true }),
+          },
+        },
+        { provide: ToastService, useValue: { show: () => {} } },
+        { provide: HinweisStoreService, useValue: { hinweise: () => [], lade: async () => {} } },
+      ],
+    });
+    svc = TestBed.inject(PersistenceService);
+    state = TestBed.inject(StateService);
+    await svc.loadXsdFiles([new File([XSD], 'xjustiz_0000_test.xsd', { type: 'application/xml' })]);
+  });
+
+  afterEach(() => {
+    jasmine.clock().uninstall();
+    clearNotfall();
+  });
+
+  // Szenario A des Befunds: ohne den Nachtrag vor dem Laden oeffnete man den
+  // alten Serverstand, und die erste Aenderung loeschte die Kopie.
+  it('traegt die Kopie einer Profilierung nach, bevor sie geladen wird', async () => {
+    localStorage.setItem(
+      PREFIX + 'p1',
+      JSON.stringify({ doc: doc('Aus dem Ausfall'), ts: 1, basis: 5 }),
+    );
+    await svc.openFromLibrary('p1');
+    expect(ablauf).toEqual(['upsert:p1', 'load:p1']);
+    expect(state.meta().name).toBe('Aus dem Ausfall');
+    expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
+  });
+
+  it('ein erfolgreicher Autosave laesst eine fremde Kopie liegen', async () => {
+    // Die Kopie passt nicht mehr zum Server (basis 1, Server 5) und laesst sich
+    // gerade auch nicht abzweigen — sie bleibt unaufgeloest liegen.
+    anlegenAbgewiesen = true;
+    localStorage.setItem(PREFIX + 'p1', JSON.stringify({ doc: doc('Fremd'), ts: 1, basis: 1 }));
+    await svc.openFromLibrary('p1');
+    state.patchMeta({ beschreibung: 'geaendert' });
+    await entprellen();
+    expect(upserted.length).toBe(1);
+    expect(localStorage.getItem(PREFIX + 'p1')).not.toBeNull();
+  });
+
+  it('die eigene Kopie raeumt der naechste erfolgreiche Autosave weg', async () => {
+    await svc.openFromLibrary('p1');
+    schreibenOk = false;
+    state.patchMeta({ beschreibung: 'im Ausfall' });
+    await entprellen();
+    const liegt = JSON.parse(localStorage.getItem(PREFIX + 'p1')!);
+    expect(liegt.doc.meta.beschreibung).toBe('im Ausfall');
+    // Die Kopie merkt sich den Server-Stand, auf dem sie aufsetzt.
+    expect(liegt.basis).toBe(5);
+
+    schreibenOk = true;
+    jasmine.clock().tick(WIEDERHOLUNG);
+    await svc.flushAutosave();
+    expect(upserted.at(-1)!.meta.beschreibung).toBe('im Ausfall');
+    expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
+  });
+
+  // Die Wiederholung endete frueher still, sobald keine Profilierung mehr
+  // offen war — die Kopie blieb bis zum naechsten App-Start liegen.
+  it('traegt nach, wenn die Profilierung waehrend des Ausfalls verlassen wurde', async () => {
+    await svc.openFromLibrary('p1');
+    schreibenOk = false;
+    state.patchMeta({ beschreibung: 'im Ausfall' });
+    await entprellen();
+    state.activeProfileId.set(null); // Schema-Ansicht, Testnachricht …
+    TestBed.tick();
+
+    schreibenOk = true;
+    jasmine.clock().tick(WIEDERHOLUNG);
+    await svc.flushAutosave();
+    await svc.flushNotfallkopien();
+    expect(upserted.at(-1)!.meta.beschreibung).toBe('im Ausfall');
+    expect(localStorage.getItem(PREFIX + 'p1')).toBeNull();
   });
 });
 

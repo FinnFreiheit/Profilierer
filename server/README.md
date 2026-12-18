@@ -1,8 +1,10 @@
 # Backend (Profil-Bibliothek)
 
 Node/Express + SQLite. Liefert same-origin die REST-API (`/api`), im Produktivbetrieb
-zusätzlich die gebaute SPA und den XRepository-Proxy (`/xrep-api`). Einzelnutzer,
-keine Auth — Absicherung über Netz/Reverse-Proxy. Siehe [ADR 0007](../docs/adr/0007-datenbank-backend.md).
+zusätzlich die gebaute SPA und die beiden Durchreichen (`/xrep-api` → xrepository.de,
+`/xjustiz-api` → xjustiz.justiz.de). Keine Auth — Absicherung über Netz/Reverse-Proxy.
+Siehe [ADR 0007](../docs/adr/0007-datenbank-backend.md); Installation und Betrieb:
+[Betriebshandbuch](../docs/betriebshandbuch.md).
 
 ## Start
 
@@ -16,18 +18,31 @@ Entwicklung (ng serve + Backend parallel): im Root `npm run dev`.
 
 ## Konfiguration (Env)
 
-| Variable     | Default                   | Zweck                                                                                                                      |
-| ------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `XJP_PORT`   | `3001`                    | HTTP-Port                                                                                                                  |
-| `XJP_HOST`   | _(alle Schnittstellen)_   | Bind-Adresse; hinter einem Reverse-Proxy `127.0.0.1`                                                                       |
-| `XJP_DB`     | `server/data/profiles.db` | SQLite-Datei (WAL-Modus)                                                                                                   |
-| `XJP_AG_KEY` | _(leer)_                  | Gemeinsamer Schlüssel der AG-Rolle (Abnahme, [ADR 0012](../docs/adr/0012-abnahme-rollenkonzept.md)); leer = keine AG-Rolle |
+| Variable      | Default                   | Zweck                                                                                                                      |
+| ------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `XJP_PORT`    | `3001`                    | HTTP-Port; ein unlesbarer Wert bricht den Start mit einer Meldung ab                                                       |
+| `XJP_HOST`    | _(alle Schnittstellen)_   | Bind-Adresse; hinter einem Reverse-Proxy `127.0.0.1`                                                                       |
+| `XJP_DB`      | `server/data/profiles.db` | SQLite-Datei (WAL-Modus)                                                                                                   |
+| `XJP_AG_KEY`  | _(leer)_                  | Gemeinsamer Schlüssel der AG-Rolle (Abnahme, [ADR 0012](../docs/adr/0012-abnahme-rollenkonzept.md)); leer = keine AG-Rolle |
+| `TZ`          | _(Systemzeitzone)_        | Tagesgrenzen der Nutzungszahlen; erwartet `Europe/Berlin`                                                                  |
+| `HTTPS_PROXY` | _(leer)_                  | Ausgehender HTTP-Proxy für beide Durchreichen (eigener `https.Agent` mit `proxyEnv`, braucht Node ≥ 22.21 bzw. ≥ 24.5)     |
+| `NO_PROXY`    | _(leer)_                  | Ziele am Proxy vorbei                                                                                                      |
 
 ## API
 
 `GET /api/profiles` · `GET /api/profiles/:id` · `POST /api/profiles` ·
 `PUT /api/profiles/:id` · `POST /api/profiles/:id/duplicate` ·
-`PATCH /api/profiles/:id` · `DELETE /api/profiles/:id` · `POST /api/import` (Migration).
+`PATCH /api/profiles/:id` · `DELETE /api/profiles/:id` · `POST /api/import` (Migration;
+ohne AG-Schlüssel 403, sobald ein eingeliefertes Dokument die id einer abgenommenen
+Profilierung trägt — der Import ist kein Weg am Abnahme-Schutz vorbei).
+
+`GET /api/health` → `{ok: true}`, solange die Datenbank antwortet, sonst 503. Für die
+Überwachung; zählt nicht in den Nutzungszahlen.
+
+Alle Antworten unter `/api` tragen `X-Content-Type-Options: nosniff` und
+`Content-Security-Policy: sandbox; default-src 'none'`: Testnachrichten und Anlagen
+stammen von beliebigen Personen und dürfen im Ursprung der Anwendung nie als aktives
+Dokument laufen.
 
 **Versionen** (Tabelle `profile_versions`, US „Profilierung versionieren"):
 `GET /api/profiles/:id/versions` (Liste ohne doc) ·
@@ -43,8 +58,8 @@ doc-String) auf beiden Tabellen speist Entprellung und das
 
 **Hinweise** (Tabelle `hinweise`, [ADR 0014](../docs/adr/0014-hinweise-eigene-ressource.md)):
 `GET /api/profiles/:id/hinweise` (Liste, offene vor erledigten) ·
-`POST /api/profiles/:id/hinweise` (Body `{pfad, text}`; `zeit` stempelt der
-Server, `autor`/`rolle` bleiben vorerst leer — Client-Angaben werden ignoriert) ·
+`POST /api/profiles/:id/hinweise` (Body `{pfad, text, autor?}`; `zeit` stempelt der
+Server, `rolle` leitet er aus dem Schlüssel ab — `ag` oder `extern`) ·
 `PATCH /api/profiles/:id/hinweise/:hid` (Body `{text?, erledigt?}`) ·
 `DELETE /api/profiles/:id/hinweise/:hid` ·
 `PUT /api/profiles/:id/hinweise` (Volltausch für den Datei-Import; erhält
@@ -107,6 +122,35 @@ Reihenfolge kein Schein-Badge erzeugen. Ohne Bindung und nach dem Löschen der
 Profilierung bleibt es aus; ein positives „profilkonform" gibt es bewusst nicht.
 Nachgezogen wird nie — das Kennzeichen sagt nur, dass die Bindung veraltet ist.
 
+Weitere Endpunkte der Testnachrichten:
+`POST /api/testmessages/:id/duplicate` (Variante anlegen, auch aus einer abgenommenen) ·
+`DELETE /api/testmessages/:id/vorgabe` (Profilbindung lösen) ·
+`PUT /api/testmessages/:id/profil` (nachträglich einer Profilierung zuordnen) ·
+`PATCH /api/testmessages/:id/ablage` (Schlagworte, bei ungebundenen das Projekt; ohne
+Abnahme-Schutz, [ADR 0019](../docs/adr/0019-projekt-als-behaelter.md)).
+
+**Anlagen und Testsendung** (Tabellen `testmessage_anlagen`, `testmessage_einbindungen`):
+`GET /api/testmessages/:id/anlagen` (Liste) ·
+`GET|PUT|DELETE /api/testmessages/:id/anlagen/:dateiname` (Schlüssel ist der
+`dateiname` aus der XML, URL-kodiert; der Upload kommt roh, bis 20 MB je Datei und
+100 MB je Nachricht, der Autor im Header `x-autor`) ·
+`POST /api/testmessages/:id/anlagen/:dateiname/erzeugen` (generische Datei —
+Platzhalter-PDF oder Testsignatur — erzeugen und festhalten) ·
+`GET /api/testmessages/:id/einbindungen` ·
+`PUT|DELETE /api/testmessages/:id/einbindungen/:dateiname` (eine andere Testnachricht
+als Datei der Sendung einbinden) · `GET /api/testmessages/:id/vorfahren` ·
+`GET /api/testmessages/:id/sendung/pruefung` (Plan und Befunde ohne Bau) ·
+`GET /api/testmessages/:id/sendung` (das Paket als ZIP; Befunde sperren nicht) ·
+`GET /api/testmessages/:id/abnahme/sendung` (das zur Abnahme eingefrorene Paket).
+In das ZIP kommen nur Dateinamen ohne Pfadanteil; unzulässige Namen und nicht
+wohlgeformte XML erscheinen als Befund (`dateiname-unzulaessig`, `xml-unlesbar`).
+
+**Projekte** (Tabelle `projekte`): `GET /api/projekte` · `GET /api/projekte/:id` ·
+`POST /api/projekte` · `PATCH /api/projekte/:id` · `DELETE /api/projekte/:id`.
+
+**Kennzahlen** ([ADR 0021](../docs/adr/0021-nutzungszahlen-als-aggregat.md)):
+`GET /api/kennzahlen` — nur mit AG-Schlüssel.
+
 **Abnahme (BLK-AG, [ADR 0012](../docs/adr/0012-abnahme-rollenkonzept.md)):**
 `POST /api/login` (Body `{key}` → `{konfiguriert, ok}`) ·
 `POST /api/profiles/:id/abnahme` (friert den Stand als Abnahme-Version ein; Body
@@ -136,7 +180,11 @@ das Backup sollte das berücksichtigen.
 
 ## Backup
 
-Die SQLite-Datei aus `XJP_DB` sichern (bei WAL zusätzlich `*-wal`/`*-shm`).
+Im laufenden Betrieb mit `sqlite3 <XJP_DB> ".backup <ziel>"` — das schreibt eine in
+sich geschlossene Kopie. Ein bloßes Kopieren der Hauptdatei reicht im WAL-Modus nicht;
+wer ohne `sqlite3` sichert, stoppt den Dienst und kopiert `profiles.db` samt `-wal`
+und `-shm`. Vorlage für einen täglichen systemd-Timer: `deploy/rhel/`, Ablauf samt
+Wiederherstellung im [Betriebshandbuch](../docs/betriebshandbuch.md), Abschnitt 9.
 
 ## Tests
 
@@ -146,8 +194,11 @@ cd server && node --test
 
 ## Hinweis: SQLite-Treiber
 
-`better-sqlite3` bringt ein natives Binary mit; einen Ersatzweg ohne dieses
-Modul gibt es im Code nicht (`db.js` importiert es direkt). Blockiert die
-Umgebung dessen Install-Skript oder fehlt ein Prebuilt für die Plattform, muss
-es dort übersetzt werden (`build-essential`, `python3`). Betrieb im Ganzen:
-[Betriebshandbuch](../docs/betriebshandbuch.md).
+`better-sqlite3` (13.x) bringt seine Binärdateien im npm-Paket mit (`prebuilds/`,
+unter anderem `linux-x64` und `linux-arm64`, glibc ≥ 2.34); einen Ersatzweg ohne
+dieses Modul gibt es im Code nicht (`db.js` importiert es direkt). Auf einem Server
+ohne Compiler mit `npm ci --omit=dev --ignore-scripts` installieren — ohne die Option
+stößt npm `node-gyp rebuild` an und scheitert an fehlendem `make`, obwohl nichts zu
+übersetzen ist. Das Auslieferungspaket (`deploy/paket.sh --mit-abhaengigkeiten`)
+enthält `node_modules` bereits. Nur für eine Plattform ohne Prebuild muss übersetzt
+werden (Compiler, `make`, `python3`).

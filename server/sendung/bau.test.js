@@ -60,7 +60,7 @@ test('bauen: ZIP mit Hauptnachricht, Platzhalter-PDF, Upload und passender Signa
 
 test('HTTP: /sendung liefert ZIP mit Befund-Headern, /sendung/pruefung den Plan', async (t) => {
   const db = openDb(':memory:');
-  const srv = createApp(db, { nutzung: false }).listen(0);
+  const srv = createApp(db, { nutzung: false }).listen(0, '127.0.0.1');
   await new Promise((res) => srv.once('listening', res));
   t.after(() => {
     srv.close();

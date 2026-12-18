@@ -10,6 +10,20 @@ import { zaehle } from '../sendung/pruefung.js';
  * und Fachmodul werden clientseitig aus dem Wurzelelement abgeleitet und im
  * Body mitgeliefert (Server bleibt "dumm", wie bei den Profilen).
  */
+/**
+ * Selbstauskunft des Hochladenden (Kopffeld x-autor, vom Client mit
+ * encodeURIComponent verpackt). Ein unlesbarer Wert wie „100%" bleibt als
+ * Rohtext stehen, statt die Anfrage mit 500 scheitern zu lassen.
+ */
+function autorAus(req) {
+  const roh = req.get('x-autor') ?? '';
+  try {
+    return decodeURIComponent(roh);
+  } catch {
+    return roh;
+  }
+}
+
 export function testmessagesRouter(db, auth) {
   const r = Router();
 
@@ -204,7 +218,7 @@ export function testmessagesRouter(db, auth) {
         dateiname: req.params.dateiname,
         mime: req.get('content-type'),
         daten,
-        autor: decodeURIComponent(req.get('x-autor') ?? ''),
+        autor: autorAus(req),
       });
       if (out.fehler === 'unbekannt') return res.status(404).json({ error: 'nicht gefunden' });
       if (out.fehler === 'datei-zu-gross')
@@ -225,7 +239,7 @@ export function testmessagesRouter(db, auth) {
       const dateien = await erzeugen(quelle, (x) => db.sendungQuelle(x), req.params.dateiname);
       if (!dateien)
         return res.status(409).json({ error: 'Auf diesem Platz ist nichts zu erzeugen' });
-      const autor = decodeURIComponent(req.get('x-autor') ?? '');
+      const autor = autorAus(req);
       for (const d of dateien) {
         const out = db.anlAblegen(req.params.id, { ...d, autor });
         if (out.fehler) return res.status(413).json({ error: 'Grenze der Sendung erreicht' });
@@ -335,18 +349,34 @@ export function testmessagesRouter(db, auth) {
   // Testsendung (S9), so wie es in diesem Moment gebaut wird; Neuabnahme
   // ersetzt beides. Scheitert der Bau, wird ohne Paket abgenommen — die
   // XML-Abnahme soll nicht an einer Anlage haengen.
-  r.post('/testmessages/:id/abnahme', nurAg, async (req, res) => {
-    const quelle = laden(req.params.id);
-    if (!quelle) return res.status(404).json({ error: 'nicht gefunden' });
-    let zip;
+  //
+  // Der Bau ist asynchron; in der Zwischenzeit kann der Autosave eines anderen
+  // die Nachricht oder eine Anlage aendern. Dann waere ein Stand freigegeben,
+  // den die AG nicht gesehen hat (XML neu, Paket alt) — deshalb 409.
+  r.post('/testmessages/:id/abnahme', nurAg, async (req, res, next) => {
     try {
-      zip = (await bauen(quelle, laden)).zip;
+      const id = req.params.id;
+      const quelle = laden(id);
+      if (!quelle) return res.status(404).json({ error: 'nicht gefunden' });
+      const kommentar = typeof req.body?.kommentar === 'string' ? req.body.kommentar : undefined;
+      const vorher = db.tmFingerabdruck(id);
+      let zip;
+      try {
+        zip = (await bauen(quelle, laden)).zip;
+      } catch (e) {
+        console.error('[xjp] Paket zur Abnahme nicht gebaut:', e);
+      }
+      if (db.tmFingerabdruck(id) !== vorher)
+        return res.status(409).json({
+          error:
+            'Die Nachricht wurde während der Freigabe geändert — bitte neu laden und erneut prüfen',
+        });
+      const entry = db.tmAbnahmeSetzen(id, { kommentar, zip });
+      if (!entry) return res.status(404).json({ error: 'nicht gefunden' });
+      res.status(201).json({ entry });
     } catch (e) {
-      console.error('[xjp] Paket zur Abnahme nicht gebaut:', e);
+      next(e);
     }
-    const entry = db.tmAbnahmeSetzen(req.params.id, { kommentar: req.body?.kommentar, zip });
-    if (!entry) return res.status(404).json({ error: 'nicht gefunden' });
-    res.status(201).json({ entry });
   });
 
   // Das abgenommene Paket — genau die Bytes von damals.

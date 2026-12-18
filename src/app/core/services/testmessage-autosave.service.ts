@@ -1,6 +1,10 @@
 import { Injectable, effect, inject } from '@angular/core';
 import { ProfileDoc } from '../../models/profile.model';
-import { MessageCreateSession, MessageEditSession } from '../../models/testmessage.model';
+import {
+  MessageCreateSession,
+  MessageEditSession,
+  TestmessageEntry,
+} from '../../models/testmessage.model';
 import { StateService } from './state.service';
 import { TestmessagePatch, TestmessageStoreService } from './testmessage-store.service';
 import { InstanceExportService } from './instance-export.service';
@@ -10,6 +14,14 @@ import { ToastService } from './toast.service';
 import { LoggerService } from './logger.service';
 import { bezeichnungenAus } from '../util/ausp-bezeichnung.util';
 import { parseTestmessage, testmessageInput } from '../util/testmessage.util';
+import { AutorService } from './autor.service';
+import {
+  NotfallStand,
+  istAbweisung,
+  nachtragUrteil,
+  notfallSchluessel,
+  notfallZusatz,
+} from '../util/notfallkopie.util';
 
 /**
  * localStorage-Prefix der Notfallkopien (Backend beim Autosave nicht
@@ -26,6 +38,8 @@ const NOTFALL_PREFIX = 'xjp.notfall-nachricht.';
 const ENTPRELLUNG_MS = 2000;
 /** Wiederholung nach einem Fehlschlag (Backend-Ausfall). */
 const WIEDERHOLUNG_MS = 5000;
+/** Abstand der Nachtrag-Versuche, solange Kopien liegen und das Backend fehlt. */
+const NACHTRAG_WIEDERHOLUNG_MS = 30_000;
 
 /** Eine faellige Schreiboperation: `id === null` heisst "Eintrag fehlt noch". */
 interface Auftrag {
@@ -34,10 +48,9 @@ interface Auftrag {
 }
 
 /** Nutzlast einer Notfallkopie im localStorage. */
-interface Notfallkopie {
+interface Notfallkopie extends NotfallStand {
   id: string;
   patch: TestmessagePatch;
-  ts: number;
 }
 
 /** Zeitangabe der Fusszeile ("automatisch gesichert 14:32"). */
@@ -66,6 +79,13 @@ function uhrzeit(): string {
  * ungeschuetzte Phase. Der Autosave legt den Eintrag daher selbst an (Entwurf,
  * generischer Name); den Namen fragt der erste Klick auf "Speichern" nach
  * (`TestmessageCreateService.speichern`, erkennbar an `session.name === null`).
+ *
+ * **Notfallkopien ueberschreiben nie blind und gehen nicht unter** — dieselben
+ * Regeln wie im PersistenceService: die Kopie traegt den Server-Stand, auf dem
+ * sie aufsetzt; hat sich der Eintrag seither geaendert oder ist er weg, wird
+ * sie als eigene Testnachricht abgelegt. Vor dem Oeffnen einer Nachricht wird
+ * ihre Kopie nachgetragen, und geloescht wird eine Kopie nur von der Sitzung,
+ * die sie geschrieben hat.
  */
 @Injectable({ providedIn: 'root' })
 export class TestmessageAutosaveService {
@@ -76,6 +96,7 @@ export class TestmessageAutosaveService {
   private readonly guided = inject(GuidedService);
   private readonly toast = inject(ToastService);
   private readonly log = inject(LoggerService);
+  private readonly autoren = inject(AutorService);
 
   /**
    * Der Modellstand, der als gesichert gilt — Referenzvergleich auf das
@@ -96,6 +117,14 @@ export class TestmessageAutosaveService {
   private fehlgeschlagen = false;
   /** Laufender Schreibvorgang als Promise — `flush` wartet auch darauf. */
   private laufend: Promise<void> | null = null;
+  /**
+   * id, fuer die **diese Sitzung** eine Notfallkopie geschrieben hat — nur die
+   * raeumt der naechste Erfolg weg (er schreibt die Fortsetzung dieses Stands).
+   */
+  private eigeneKopie: string | null = null;
+  /** Nachtrag-Laeufe nacheinander, nie nebeneinander. */
+  private nachtragKette: Promise<void> = Promise.resolve();
+  private nachtragTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     effect(() => {
@@ -163,6 +192,9 @@ export class TestmessageAutosaveService {
   /** Nach einem bewussten Speichern: kein Autosave mehr faellig. */
   explizitGespeichert(): void {
     this.gesichert = this.state.profileDoc();
+    // Das bewusste Speichern hat den Stand geschrieben, den eine eigene
+    // Notfallkopie nur zwischengehalten hat — sie ist damit ueberholt.
+    if (this.eigeneKopie) this.loescheNotfallkopie(this.eigeneKopie);
     this.state.autosaveInfo.set('gespeichert ' + uhrzeit());
   }
 
@@ -187,9 +219,23 @@ export class TestmessageAutosaveService {
     const edit = this.state.messageEdit();
     // Die Lage kann sich seit dem Planen des Timers geaendert haben (Sitzung
     // gewechselt, Stand inzwischen bewusst gespeichert, Schutz gesetzt).
-    if (doc === this.gesichert || this.state.abnahmeSchreibschutz() || !this.state.hasRoot())
+    if (
+      doc === this.gesichert ||
+      this.state.abnahmeSchreibschutz() ||
+      !this.state.hasRoot() ||
+      (!create && !edit?.entryId)
+    ) {
+      // Nichts (mehr) zu schreiben. Lief noch eine Wiederholung nach einem
+      // Ausfall, hat sie ihr Ziel verloren (Sitzung gewechselt) — die
+      // Notfallkopie darf dann nicht liegen bleiben, bis irgendwann wieder ein
+      // Autosave gelingt.
+      if (this.fehlgeschlagen) {
+        this.fehlgeschlagen = false;
+        this.fehlerGemeldet = false;
+        void this.flushNotfallkopien();
+      }
       return;
-    if (!create && !edit?.entryId) return;
+    }
 
     this.inFlight = true;
     /** Bleibt undefiniert, wenn schon das Erzeugen der Nutzlast scheitert. */
@@ -281,16 +327,14 @@ export class TestmessageAutosaveService {
   private nachErfolg(doc: ProfileDoc, id: string | null): void {
     this.gesichert = doc;
     this.fehlerGemeldet = false;
-    // Die eigene Kopie zuerst wegraeumen: sie ist von dem gerade geschriebenen
-    // Stand ueberholt. Erst danach nachtragen — sonst schickte der Nachtrag den
-    // alten Stand hinterher und ueberschriebe den neuen.
-    if (id) this.loescheNotfallkopie(id);
+    // Die eigene Kopie ist von dem gerade geschriebenen Stand ueberholt. Eine
+    // fremde (aus einer frueheren Sitzung) bleibt liegen: sie enthaelt
+    // Aenderungen, die der offene Stand nicht kennt.
+    if (id && this.eigeneKopie === id) this.loescheNotfallkopie(id);
     if (this.fehlgeschlagen) {
       this.fehlgeschlagen = false;
       this.toast.show('Backend wieder erreichbar — Zwischenstand gesichert.');
-      void this.flushNotfallkopien().catch((e) =>
-        this.log.warn('Testdaten-Autosave', 'Nachtrag der Notfallkopien fehlgeschlagen', e),
-      );
+      void this.flushNotfallkopien();
     }
     this.state.autosaveInfo.set('automatisch gesichert ' + uhrzeit());
   }
@@ -329,14 +373,21 @@ export class TestmessageAutosaveService {
   /** Notfallkopie schreiben; localStorage-Fehler (Quota o. ae.) bewusst schlucken. */
   private schreibeNotfallkopie(id: string, patch: TestmessagePatch): void {
     try {
-      const kopie: Notfallkopie = { id, patch, ts: Date.now() };
+      const basis = this.eintrag(id)?.aktualisiert ?? null;
+      const kopie: Notfallkopie = { id, patch, ts: Date.now(), basis };
       localStorage.setItem(NOTFALL_PREFIX + id, JSON.stringify(kopie));
+      this.eigeneKopie = id;
     } catch {
       /* volle/gesperrte Storage: die 5-s-Wiederholung bleibt die Sicherung */
     }
   }
 
+  private eintrag(id: string): TestmessageEntry | undefined {
+    return this.store.entries().find((e) => e.id === id);
+  }
+
   private loescheNotfallkopie(id: string): void {
+    if (this.eigeneKopie === id) this.eigeneKopie = null;
     try {
       localStorage.removeItem(NOTFALL_PREFIX + id);
     } catch {
@@ -345,38 +396,126 @@ export class TestmessageAutosaveService {
   }
 
   /**
-   * Alle vorhandenen Notfallkopien ans Backend nachtragen (App-Start bzw.
-   * sobald das Backend wieder erreichbar ist). Bei Erfolg werden die lokalen
-   * Kopien entfernt; bleibt das Backend weg, bleiben sie liegen.
+   * Vorhandene Notfallkopien ans Backend nachtragen (App-Start, vor dem
+   * Oeffnen einer Nachricht, sobald das Backend wieder antwortet). Bleibt das
+   * Backend weg, bleiben die Kopien liegen und der Nachtrag wiederholt sich.
+   *
+   * @param nur Nur die Kopie dieser id — der Weg vor dem Oeffnen. Ohne Angabe
+   *   alle ausser der gerade offenen Nachricht: deren Stand schreibt der
+   *   Autosave, ein Nachtrag daneben koennte ihn mit dem aelteren ueberholen.
    */
-  async flushNotfallkopien(): Promise<void> {
-    const keys: string[] = [];
+  flushNotfallkopien(nur?: string): Promise<void> {
+    const lauf = this.nachtragKette.then(() => this.nachtragLauf(nur));
+    this.nachtragKette = lauf.catch((e) =>
+      this.log.warn('Testdaten-Autosave', 'Nachtrag der Notfallkopien fehlgeschlagen', e),
+    );
+    return this.nachtragKette;
+  }
+
+  private async nachtragLauf(nur?: string): Promise<void> {
+    const offen = this.state.messageEdit()?.entryId ?? this.state.messageCreate()?.entryId ?? null;
+    const keys = notfallSchluessel(NOTFALL_PREFIX).filter((k) => {
+      const id = k.slice(NOTFALL_PREFIX.length);
+      return nur !== undefined ? id === nur : id !== offen;
+    });
+    if (!keys.length) return;
+    // Frischer Index: das Urteil haengt am Stand des Servers, nicht an dem,
+    // was dieser Browser zuletzt gesehen hat.
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(NOTFALL_PREFIX)) keys.push(k);
-      }
-    } catch {
+      await this.store.refresh();
+    } catch (e) {
+      this.log.warn('Testdaten-Autosave', 'Notfallkopien nicht nachtragbar — Backend fehlt', e);
+      this.nachtragSpaeter();
       return;
     }
-    if (!keys.length) return;
-    let ok = 0;
+    let nachgetragen = 0;
+    const abgezweigt: string[] = [];
+    let ausfall = false;
     for (const k of keys) {
+      let kopie: Notfallkopie;
       try {
-        const { id, patch } = JSON.parse(localStorage.getItem(k) ?? '') as Notfallkopie;
-        await this.store.updateMeta(id, patch);
-        localStorage.removeItem(k);
-        ok++;
+        kopie = JSON.parse(localStorage.getItem(k) ?? '') as Notfallkopie;
+        if (!kopie?.id || !kopie.patch?.xml) throw new Error('keine Testnachricht');
       } catch (e) {
-        // Backend weiterhin weg oder Eintrag defekt → Kopie behalten.
+        // Nicht lesbar ist nicht nachtragbar — liegen lassen hiesse, bei jedem
+        // Start erneut daran zu scheitern.
+        this.log.warn('Testdaten-Autosave', `Notfallkopie ${k} ist unlesbar — verworfen`, e);
+        this.loescheNotfallkopie(k.slice(NOTFALL_PREFIX.length));
+        continue;
+      }
+      try {
+        let urteil = nachtragUrteil(kopie, this.eintrag(kopie.id)?.aktualisiert);
+        if (urteil === 'nachtragen') {
+          try {
+            await this.store.updateMeta(kopie.id, kopie.patch);
+            nachgetragen++;
+          } catch (e) {
+            // Abgewiesen (inzwischen abgenommen oder geloescht): unter der
+            // alten id geht es nicht mehr, der Stand soll nicht verloren gehen.
+            if (!istAbweisung(e)) throw e;
+            urteil = 'abzweigen';
+          }
+        }
+        if (urteil === 'abzweigen') abgezweigt.push(await this.zweigeAb(kopie));
+        this.loescheNotfallkopie(kopie.id);
+      } catch (e) {
+        // Backend (wieder) weg oder Anlegen abgewiesen → Kopie behalten.
+        if (!istAbweisung(e)) ausfall = true;
         this.log.warn('Testdaten-Autosave', `Notfallkopie ${k} nicht nachtragbar`, e);
       }
     }
-    if (ok)
+    if (nachgetragen)
       this.toast.show(
-        ok === 1
+        nachgetragen === 1
           ? 'Eine lokal zwischengespeicherte Testnachricht wurde ans Backend nachgetragen.'
-          : `${ok} lokal zwischengespeicherte Testnachrichten wurden ans Backend nachgetragen.`,
+          : `${nachgetragen} lokal zwischengespeicherte Testnachrichten wurden ans Backend nachgetragen.`,
       );
+    for (const name of abgezweigt)
+      this.toast.show(
+        `Eine lokale Notfallkopie passte nicht mehr zum Stand im Backend — sie liegt als „${name}" in der Übersicht.`,
+      );
+    if (ausfall) this.nachtragSpaeter();
+  }
+
+  /**
+   * Die Kopie als eigene Testnachricht ablegen (der Eintrag hat sich geaendert
+   * oder ist weg). Gibt den Namen des neuen Eintrags zurueck. Die
+   * Profil-Bindung des Originals geht mit, solange es das Original noch gibt.
+   */
+  private async zweigeAb(kopie: Notfallkopie): Promise<string> {
+    const xml = kopie.patch.xml!;
+    const meta = parseTestmessage(xml);
+    if (!meta) throw new Error('Notfallkopie ist keine lesbare XJustiz-Nachricht.');
+    const original = this.eintrag(kopie.id);
+    const vorgabe = original?.profilId
+      ? await this.store.loadVorgabe(kopie.id).catch(() => null)
+      : null;
+    const name = `${original?.name || meta.nachricht} ${notfallZusatz(kopie.ts)}`;
+    await this.store.create({
+      ...testmessageInput(name, xml, meta),
+      xjustizVersion: original?.xjustizVersion ?? meta.xjustizVersion,
+      // Kein Dialog aus dem Hintergrund: der Name des Originals, sonst der
+      // gemerkte; nur wenn beides fehlt, steht ein Platzhalter.
+      autor: original?.autor?.trim() || this.autoren.name() || 'unbekannt',
+      // Ein ungefragt angelegter Eintrag ist per Definition unfertig.
+      entwurf: true,
+      fortschritt: kopie.patch.fortschritt,
+      entscheidungen: kopie.patch.entscheidungen,
+      bezeichnungen: kopie.patch.bezeichnungen,
+      profilId: vorgabe ? original?.profilId : undefined,
+      profilName: vorgabe ? original?.profilName : undefined,
+      fassung: vorgabe ? original?.fassung : undefined,
+      vorgabe: vorgabe ?? undefined,
+    });
+    return name;
+  }
+
+  /** Backend fehlt: den Nachtrag wiederholen, bis er gelingt. */
+  private nachtragSpaeter(): void {
+    if (this.nachtragTimer) return;
+    this.nachtragTimer = setTimeout(() => {
+      this.nachtragTimer = null;
+      void this.flushNotfallkopien();
+    }, NACHTRAG_WIEDERHOLUNG_MS);
   }
 }

@@ -5,7 +5,7 @@ import { RolleService } from './rolle.service';
 /**
  * Basis-URL der Backend-API (same-origin; im Dev via Proxy auf das Backend).
  * Relativ, loest gegen <base href> auf: Dev/Root -> /api, Unterpfad-Deployment
- * (xjw.freiheits.de/profilierer) -> /profilierer/api (nginx strippt den Praefix).
+ * (https://host/profilierer/) -> /profilierer/api (der Reverse-Proxy entfernt den Praefix).
  */
 const API_BASE = 'api';
 

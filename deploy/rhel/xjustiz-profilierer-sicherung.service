@@ -1,0 +1,12 @@
+[Unit]
+Description=XJustiz Profilierer: Sicherung der Datenbank
+Documentation=file:///opt/xjustiz-profilierer/docs/betriebshandbuch.md
+
+[Service]
+Type=oneshot
+# sqlite3 .backup schreibt eine in sich geschlossene Kopie, waehrend der Dienst
+# weiterlaeuft (Paket "sqlite"). In Unit-Dateien stehen %% fuer % und $$ fuer $.
+ExecStart=/bin/sh -c 'exec /usr/bin/sqlite3 /var/lib/xjustiz-profilierer/profiles.db ".backup /var/backups/xjustiz-profilierer/profiles-$$(date +%%y%%m%%d-%%H%%M).db"'
+# Aufbewahrung auf diesem Rechner: 14 Tage. Die Auslagerung auf ein zweites
+# System ersetzt das nicht und ist getrennt einzurichten.
+ExecStartPost=/usr/bin/find /var/backups/xjustiz-profilierer -name 'profiles-*.db' -mtime +14 -delete
