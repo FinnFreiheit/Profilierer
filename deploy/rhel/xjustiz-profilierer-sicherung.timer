@@ -1,0 +1,9 @@
+[Unit]
+Description=XJustiz Profilierer: taegliche Sicherung der Datenbank
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -18,9 +18,13 @@ import { nutzungZaehler } from './nutzung.js';
  * ueberhaupt erreichen; der Zaehler liegt danach als app.locals.nutzung bereit
  * (flush() macht Tests deterministisch, ohne auf den Timer zu warten).
  */
+/** Pfad eines Anlagen-Uploads (PUT), siehe routes/testmessages.js. */
+const ANLAGEN_UPLOAD = /^\/api\/testmessages\/[^/]+\/anlagen\/[^/]+$/;
+
 export function createApp(db, { agKey, nutzung = true } = {}) {
   const auth = agAuth(agKey);
   const app = express();
+  app.disable('x-powered-by');
 
   // Vor express.json: so zaehlen Parse-Fehler (400) mit, und die gemessene
   // Dauer enthaelt das Einlesen des Bodys.
@@ -28,8 +32,33 @@ export function createApp(db, { agKey, nutzung = true } = {}) {
   if (zaehler) app.use(zaehler.middleware);
   app.locals.nutzung = zaehler;
 
+  // Antworten der API sind Daten, keine Seiten. Ohne diese Koepfe fuehrte der
+  // Browser ein in eine Testnachricht eingebettetes Skript aus, sobald jemand
+  // deren XML-Adresse direkt oeffnet — in der Herkunft der Anwendung und damit
+  // mit Zugriff auf den dort gemerkten Schluessel der Abnahme-Rolle.
+  app.use('/api', (_req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Security-Policy', "sandbox; default-src 'none'");
+    next();
+  });
+
+  // Zustand fuer die Ueberwachung: Prozess laeuft, Datenbank antwortet. Zaehlt
+  // nicht in den Nutzungszahlen (nutzung.js).
+  app.get('/api/health', (_req, res) => {
+    try {
+      db.bereit();
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('[xjp] Zustandspruefung: Datenbank antwortet nicht:', e);
+      res.status(503).json({ ok: false });
+    }
+  });
+
   // Grosse Profil-Dokumente: elemente/auspraegungen-Maps sprengen das 100-kB-Default.
-  app.use(express.json({ limit: '25mb' }));
+  // Anlagen gehen am JSON-Parser vorbei: ihre Route liest die Bytes selbst
+  // (express.raw), und eine hochgeladene .json-Datei kaeme sonst als Objekt an.
+  const json = express.json({ limit: '25mb' });
+  app.use((req, res, next) => (ANLAGEN_UPLOAD.test(req.path) ? next() : json(req, res, next)));
 
   // Login-Pruefung: validiert den Schluessel und meldet, ob die AG-Rolle auf
   // dieser Instanz ueberhaupt konfiguriert ist (Tippfehler vs. Konfiguration).

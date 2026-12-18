@@ -16,6 +16,13 @@ import { HinweisStoreService } from './hinweis-store.service';
 import { GuidedService } from './guided.service';
 import { TestmessageAutosaveService } from './testmessage-autosave.service';
 import { hinweiseAusDatei } from '../util/hinweis.util';
+import {
+  NotfallStand,
+  istAbweisung,
+  nachtragUrteil,
+  notfallSchluessel,
+  notfallZusatz,
+} from '../util/notfallkopie.util';
 import { defaultStatuses, newProfile } from '../profile-defaults';
 
 /**
@@ -33,6 +40,13 @@ export interface NeuesProfil {
 
 /** localStorage-Prefix der Notfallkopien (Backend beim Autosave nicht erreichbar). */
 const NOTFALL_PREFIX = 'xjp.notfall.';
+/** Abstand der Nachtrag-Versuche, solange Kopien liegen und das Backend fehlt. */
+const NACHTRAG_WIEDERHOLUNG_MS = 30_000;
+
+/** Nutzlast einer Notfallkopie im localStorage. */
+interface Notfallkopie extends NotfallStand {
+  doc: ProfileDoc;
+}
 
 /**
  * Laden von XSD-Ordnern, Profil-Persistenz und Autosave. Portiert aus
@@ -48,6 +62,13 @@ const NOTFALL_PREFIX = 'xjp.notfall.';
  * App-Start (oder sobald das Backend wieder antwortet) werden Notfallkopien
  * automatisch ans Backend nachgetragen. Zusaetzlich warnt der Browser beim
  * Verlassen der Seite, solange Aenderungen nicht gesichert sind.
+ *
+ * Eine Notfallkopie ueberschreibt nie blind: sie traegt den Server-Stand, auf
+ * dem sie aufsetzt (`basis`). Hat sich der Eintrag seither geaendert oder ist
+ * er geloescht, wird sie als eigene Profilierung abgelegt (`nachtragUrteil`).
+ * Und sie geht nicht unter: vor dem Oeffnen einer Profilierung wird ihre Kopie
+ * nachgetragen, und geloescht wird eine Kopie nur von der Sitzung, die sie
+ * geschrieben hat — deren naechster Erfolg enthaelt ihren Stand.
  */
 @Injectable({ providedIn: 'root' })
 export class PersistenceService {
@@ -86,6 +107,18 @@ export class PersistenceService {
   private autosaveErrorShown = false;
   /** Letzter Autosave fehlgeschlagen (Backend-Ausfall laeuft). */
   private autosaveFehlgeschlagen = false;
+  /**
+   * id, fuer die **diese Sitzung** eine Notfallkopie geschrieben hat. Nur die
+   * darf der naechste erfolgreiche Autosave wegraeumen: er schreibt die
+   * Fortsetzung genau dieses Stands. Eine Kopie aus einer frueheren Sitzung
+   * enthaelt dagegen Aenderungen, die der offene Stand nicht kennt.
+   */
+  private eigeneKopie: string | null = null;
+  /** Nachtrag-Laeufe nacheinander, nie nebeneinander (keine doppelten Schreibungen). */
+  private nachtragKette: Promise<void> = Promise.resolve();
+  private nachtragTimer: ReturnType<typeof setTimeout> | null = null;
+  /** "Backend nicht erreichbar"-Toast des Nachtrags nur einmal je Ausfall. */
+  private nachtragGemeldet = false;
   /**
    * Laufender Upsert als Promise — flushAutosave wartet auch darauf, damit
    * z. B. "Version anlegen" nicht den Stand von vor ~1 s einfriert.
@@ -160,13 +193,21 @@ export class PersistenceService {
   /** Notfallkopie schreiben; localStorage-Fehler (Quota o. ae.) bewusst schlucken. */
   private schreibeNotfallkopie(id: string, doc: ProfileDoc): void {
     try {
-      localStorage.setItem(NOTFALL_PREFIX + id, JSON.stringify({ doc, ts: Date.now() }));
+      const kopie: Notfallkopie = { doc, ts: Date.now(), basis: this.serverStand(id) ?? null };
+      localStorage.setItem(NOTFALL_PREFIX + id, JSON.stringify(kopie));
+      this.eigeneKopie = id;
     } catch {
       /* volle/gesperrte Storage: der 5-s-Retry bleibt die einzige Sicherung */
     }
   }
 
+  /** `aktualisiert` des Eintrags laut Index; `undefined`, wenn es ihn nicht gibt. */
+  private serverStand(id: string): number | undefined {
+    return this.store.entries().find((e) => e.id === id)?.aktualisiert;
+  }
+
   private loescheNotfallkopie(id: string): void {
+    if (this.eigeneKopie === id) this.eigeneKopie = null;
     try {
       localStorage.removeItem(NOTFALL_PREFIX + id);
     } catch {
@@ -175,43 +216,110 @@ export class PersistenceService {
   }
 
   /**
-   * Alle vorhandenen Notfallkopien ans Backend nachtragen (App-Start bzw.
-   * sobald das Backend wieder erreichbar ist). Bei Erfolg werden die lokalen
-   * Kopien entfernt; bleibt das Backend weg, bleiben sie liegen.
+   * Vorhandene Notfallkopien ans Backend nachtragen (App-Start, vor dem
+   * Oeffnen einer Profilierung, sobald das Backend wieder antwortet). Bleibt
+   * das Backend weg, bleiben die Kopien liegen und der Nachtrag wiederholt sich.
+   *
+   * @param nur Nur die Kopie dieser id — der Weg vor dem Oeffnen. Ohne Angabe
+   *   alle ausser der gerade offenen Profilierung: deren Stand schreibt der
+   *   Autosave, ein Nachtrag daneben koennte ihn mit dem aelteren ueberholen.
    */
-  async flushNotfallkopien(): Promise<void> {
-    const keys: string[] = [];
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(NOTFALL_PREFIX)) keys.push(k);
-      }
-    } catch {
+  flushNotfallkopien(nur?: string): Promise<void> {
+    const lauf = this.nachtragKette.then(() => this.nachtragLauf(nur));
+    this.nachtragKette = lauf.catch((e) =>
+      this.log.warn('Persistenz', 'Nachtrag der Notfallkopien fehlgeschlagen', e),
+    );
+    return this.nachtragKette;
+  }
+
+  private async nachtragLauf(nur?: string): Promise<void> {
+    const offen = (): string[] => notfallSchluessel(NOTFALL_PREFIX);
+    const aktiv = this.state.activeProfileId();
+    const keys = offen().filter((k) => {
+      const id = k.slice(NOTFALL_PREFIX.length);
+      return nur !== undefined ? id === nur : id !== aktiv;
+    });
+    if (!keys.length) {
+      if (!offen().length) this.nachtragGemeldet = false;
       return;
     }
-    if (!keys.length) return;
-    let ok = 0;
+    // Frischer Index: das Urteil haengt am Stand des Servers, nicht an dem,
+    // was dieser Browser zuletzt gesehen hat.
+    try {
+      await this.store.refresh();
+    } catch (e) {
+      this.log.warn('Persistenz', 'Notfallkopien nicht nachtragbar — Backend nicht erreichbar', e);
+      this.nachtragSpaeter();
+      return;
+    }
+    let nachgetragen = 0;
+    const abgezweigt: string[] = [];
+    let ausfall = false;
     for (const k of keys) {
+      const id = k.slice(NOTFALL_PREFIX.length);
+      let kopie: Notfallkopie;
       try {
-        const { doc } = JSON.parse(localStorage.getItem(k) ?? '') as { doc: ProfileDoc };
-        await this.store.upsert(k.slice(NOTFALL_PREFIX.length), doc);
-        localStorage.removeItem(k);
-        ok++;
+        kopie = JSON.parse(localStorage.getItem(k) ?? '') as Notfallkopie;
+        if (!kopie?.doc?.meta) throw new Error('kein Profil-Dokument');
       } catch (e) {
-        // Backend weiterhin weg oder Eintrag defekt → Kopie behalten.
+        // Nicht lesbar ist nicht nachtragbar — liegen lassen hiesse, bei jedem
+        // Start erneut daran zu scheitern.
+        this.log.warn('Persistenz', `Notfallkopie ${k} ist unlesbar und wird verworfen`, e);
+        this.loescheNotfallkopie(id);
+        continue;
+      }
+      try {
+        let urteil = nachtragUrteil(kopie, this.serverStand(id));
+        if (urteil === 'nachtragen') {
+          try {
+            await this.store.upsert(id, kopie.doc);
+            nachgetragen++;
+          } catch (e) {
+            // Abgewiesen (inzwischen abgenommen): unter der alten id geht es
+            // nicht mehr, der Stand soll trotzdem nicht verloren gehen.
+            if (!istAbweisung(e)) throw e;
+            urteil = 'abzweigen';
+          }
+        }
+        if (urteil === 'abzweigen') {
+          const name = `${kopie.doc.meta.name || 'Profilierung'} ${notfallZusatz(kopie.ts)}`;
+          await this.store.create({ ...kopie.doc, meta: { ...kopie.doc.meta, name } });
+          abgezweigt.push(name);
+        }
+        this.loescheNotfallkopie(id);
+      } catch (e) {
+        // Backend (wieder) weg oder Anlegen abgewiesen → Kopie behalten.
+        if (!istAbweisung(e)) ausfall = true;
         this.log.warn('Persistenz', `Notfallkopie ${k} konnte nicht nachgetragen werden`, e);
       }
     }
-    if (ok)
+    if (nachgetragen)
       this.toast.show(
-        ok === 1
+        nachgetragen === 1
           ? 'Eine lokal zwischengespeicherte Profilierung wurde ans Backend nachgetragen.'
-          : `${ok} lokal zwischengespeicherte Profilierungen wurden ans Backend nachgetragen.`,
+          : `${nachgetragen} lokal zwischengespeicherte Profilierungen wurden ans Backend nachgetragen.`,
       );
-    else
+    for (const name of abgezweigt)
+      this.toast.show(
+        `Eine lokale Notfallkopie passte nicht mehr zum Stand im Backend — sie liegt als „${name}" in der Übersicht.`,
+      );
+    if (ausfall) this.nachtragSpaeter();
+    else if (!offen().length) this.nachtragGemeldet = false;
+  }
+
+  /** Backend fehlt: einmal melden und den Nachtrag wiederholen, bis er gelingt. */
+  private nachtragSpaeter(): void {
+    if (!this.nachtragGemeldet) {
+      this.nachtragGemeldet = true;
       this.toast.show(
         'Lokale Notfallkopie vorhanden — Backend nicht erreichbar, Nachtrag folgt automatisch.',
       );
+    }
+    if (this.nachtragTimer) return;
+    this.nachtragTimer = setTimeout(() => {
+      this.nachtragTimer = null;
+      void this.flushNotfallkopien();
+    }, NACHTRAG_WIEDERHOLUNG_MS);
   }
 
   /** loadXsdFiles (Z.1746-1768). */
@@ -356,26 +464,39 @@ export class PersistenceService {
   private async autosaveLauf(): Promise<void> {
     const msg = this.state.msgName();
     const id = this.state.activeProfileId();
-    if (!msg || !id) return;
+    if (!msg || !id) {
+      // Die Profilierung ist nicht mehr offen (Schema-Ansicht, Testnachricht):
+      // die Wiederholung hat kein Ziel mehr. Ihre Notfallkopie darf deshalb
+      // nicht liegen bleiben, bis irgendwann wieder ein Autosave gelingt.
+      if (this.autosaveFehlgeschlagen) {
+        this.autosaveFehlgeschlagen = false;
+        this.autosaveErrorShown = false;
+        void this.flushNotfallkopien();
+      }
+      return;
+    }
     this.autosaveInFlight = true;
+    // Vor dem Schreiben festhalten: scheitert es, gehoert genau dieser Stand in
+    // die Notfallkopie — nicht der, der bis dahin im Editor steht (das kann
+    // nach einem Wechsel schon ein anderes Profil sein).
+    const doc = this.state.profileDoc();
+    const merged: ProfileDoc = {
+      ...doc,
+      meta: { ...doc.meta, nachricht: msg, xjustizVersion: this.state.version() },
+      ...this.punkteStand(),
+    };
     try {
-      const doc = this.state.profileDoc();
-      const merged: ProfileDoc = {
-        ...doc,
-        meta: { ...doc.meta, nachricht: msg, xjustizVersion: this.state.version() },
-        ...this.punkteStand(),
-      };
       await this.store.upsert(id, merged);
       this.autosaveErrorShown = false;
       const zeit = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      // Die eigene Kopie ist von dem gerade geschriebenen Stand ueberholt. Eine
+      // fremde (aus einer frueheren Sitzung) bleibt liegen — siehe `eigeneKopie`.
+      if (this.eigeneKopie === id) this.loescheNotfallkopie(id);
       if (this.autosaveFehlgeschlagen) {
-        // Backend wieder da: Notfallkopie ist ueberholt; evtl. weitere nachtragen.
+        // Backend wieder da: evtl. weitere Kopien nachtragen.
         this.autosaveFehlgeschlagen = false;
-        this.loescheNotfallkopie(id);
         this.toast.show('Backend wieder erreichbar — Stand gesichert.');
-        void this.flushNotfallkopien().catch((e) =>
-          this.log.warn('Persistenz', 'Nachtrag der Notfallkopien fehlgeschlagen', e),
-        );
+        void this.flushNotfallkopien();
       }
       this.state.autosaveInfo.set('automatisch gesichert ' + zeit);
     } catch (e) {
@@ -383,12 +504,7 @@ export class PersistenceService {
       // warnen und den Autosave automatisch wiederholen.
       this.log.error('Persistenz', 'Autosave fehlgeschlagen — Notfallkopie lokal', e);
       this.autosaveFehlgeschlagen = true;
-      const doc = this.state.profileDoc();
-      this.schreibeNotfallkopie(id, {
-        ...doc,
-        meta: { ...doc.meta, nachricht: msg, xjustizVersion: this.state.version() },
-        ...this.punkteStand(),
-      });
+      this.schreibeNotfallkopie(id, merged);
       const zeit = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
       this.state.autosaveInfo.set(`⚠ NICHT im Backend gesichert — Notfallkopie lokal ${zeit}`);
       if (!this.autosaveErrorShown) {
@@ -421,6 +537,11 @@ export class PersistenceService {
     // Testnachricht erst sichern.
     await this.msgAutosave.flush();
     await this.flushAutosave();
+    // Liegt zu dieser Profilierung eine Notfallkopie (Ausfall in einer
+    // frueheren Sitzung oder vor einem Wechsel der Ansicht), gehoert sie
+    // nachgetragen, **bevor** der Serverstand geladen wird — sonst arbeitete
+    // man am alten Stand weiter und die Aenderungen aus dem Ausfall waeren weg.
+    await this.flushNotfallkopien(id);
     let doc: ProfileDoc | null;
     try {
       doc = await this.store.load(id);

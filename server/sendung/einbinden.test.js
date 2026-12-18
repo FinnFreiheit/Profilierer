@@ -103,7 +103,7 @@ test('Kollision ueber Ebenen hinweg wird gemeldet', (t) => {
 
 test('HTTP: einbinden, Liste, Vorfahren, Zyklus 409, loesen', async (t) => {
   const db = openDb(':memory:');
-  const srv = createApp(db, { nutzung: false }).listen(0);
+  const srv = createApp(db, { nutzung: false }).listen(0, '127.0.0.1');
   await new Promise((res) => srv.once('listening', res));
   t.after(() => {
     srv.close();

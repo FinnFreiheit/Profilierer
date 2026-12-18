@@ -50,7 +50,7 @@ export class TeilenService {
   /**
    * Absoluter Link auf eine Profilierung. Basis ist `document.baseURI` (also
    * der `<base href>`) — damit stimmt der Link auch beim Unterpfad-Deployment
-   * (xjw.freiheits.de/profilierer/), wo alle API-Pfade relativ sind.
+   * (https://host/profilierer/), wo alle API-Pfade relativ sind.
    */
   linkFuerProfil(id: string): string {
     return this.link('profil', id);

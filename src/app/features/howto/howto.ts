@@ -56,8 +56,9 @@ export class Howto {
           text: [
             'Die Startseite „Profile" ist die Bibliothek aller Profilierungen, nach Fachmodul gruppiert. Jede ' +
               'Kachel nennt Nachrichtentyp, Fortschritt und — sofern vorhanden — Freigabe und offene Hinweise.',
-            '„+ Neues Profil" legt einen Eintrag an und öffnet den Baum-Editor. Der Eintrag steht ab sofort in ' +
-              'der Bibliothek; ein gesondertes erstes Speichern ist nicht nötig.',
+            '„+ Neues Profil" fragt in drei Schritten nach XJustiz-Version, Nachrichtentyp und Angaben zum ' +
+              'Szenario und öffnet danach den Baum-Editor. Der Eintrag steht dann in der Bibliothek; ein ' +
+              'gesondertes erstes Speichern ist nicht nötig.',
           ],
           bild: '01-profil-uebersicht',
           bildText:
@@ -84,7 +85,7 @@ export class Howto {
               'führt der Detailbereich rechts von Entscheidungspunkt zu Entscheidungspunkt; in der Zeile über ' +
               'dem Baum steht der Stand („x von y eigens beantwortet").',
             'Je Element wird eine der vier Stufen gesetzt: zwingend, anzugeben wenn vorhanden, nicht verwendet, ' +
-              'zu klären. Die Stufen sind je Profil frei konfigurierbar (Knopf „Status…": Name, Farbe, Wirkung); ' +
+              'zu klären. Die Stufen sind je Profil frei konfigurierbar (⋯ › „Antworten anpassen…": Name, Farbe, Wirkung); ' +
               'die Wirkung steuert, was in Schematron und Beispiel-XML landet.',
             'Schneller geht es mit der Tastatur: z = zwingend, o = optional, n = nicht verwendet, k = zu klären — ' +
               'an einem offenen Punkt geht es danach gleich zum nächsten. ← und → führen zum vorigen bzw. ' +
@@ -139,10 +140,10 @@ export class Howto {
           text: [
             '„Speichern" legt den Stand in der Bibliothek ab; unabhängig davon sichert der Autosave laufend ' +
               '(„automatisch gesichert HH:MM" unten links).',
-            'Das Menü „Profil" führt die Ausgaben: Excel (Struktur mit Status-, Kardinalitäts- und Wertespalten, ' +
+            'Das ⋯-Menü der Kopfzeile führt die Ausgaben: Excel (Struktur mit Status-, Kardinalitäts- und Wertespalten, ' +
               'Deckblatt mit Statuslegende), Schematron (.sch-Regeln zusätzlich zur XSD-Validierung), Beispiel-XML ' +
               '(Entwurf einer Nachricht aus dem Profil) und Drucken (Dokumentansicht, auch als PDF).',
-            'Über „Versionen…" wird ein Stand als nummerierte Version eingefroren. Genau solche Fassungen lassen ' +
+            'Über „Frühere Fassungen…" im selben Menü wird ein Stand als nummerierte Version eingefroren. Genau solche Fassungen lassen ' +
               'sich später an eine Testnachricht binden.',
           ],
           bild: '06-exporte',
@@ -303,7 +304,7 @@ export class Howto {
             'Die Kachel nennt die Herkunft („aus Profil X"), den Stand der Pflichtangaben und — solange offen — ' +
               'das Kennzeichen „Entwurf". Ein Klick auf die Herkunft springt in die Profilierung.',
             'Über das ⋯-Menü der Kachel wird die Nachricht heruntergeladen, umbenannt, mit einer Notiz versehen ' +
-              'oder gelöscht. Download und „Als neue Nachricht speichern" sind für invalide Nachrichten gesperrt.',
+              'oder gelöscht. Auch ein Entwurf lässt sich herunterladen; was ihm fehlt, nennt der Prüfbericht der Kachel.',
           ],
           bild: '16-testnachricht-kachel',
           bildText: 'Die neue Testnachricht im Speicher, gruppiert unter ihrem Fachmodul.',

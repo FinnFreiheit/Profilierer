@@ -955,19 +955,25 @@ export function openDb(path) {
    * Nachrichten. Platzhalter und Testsignaturen stehen nicht darin: sie folgen
    * aus der XML und sehen bei jedem Export anders aus.
    */
-  function fingerabdruck(id, besucht = new Set()) {
+  function fingerabdruck(id, besucht = new Set(), gemerkt = new Map()) {
     const xml = stmt.tmGetXml.get(id)?.xml;
     if (xml == null) return 'fehlt';
     if (besucht.has(id)) return 'zyklus';
+    // Jede Nachricht nur einmal je Aufruf: bindet eine Sendung dieselbe
+    // Nachricht ueber mehrere Plaetze und Ebenen ein, wuechse der Aufwand sonst
+    // mit jeder Ebene um die Zahl der Plaetze — bis der Prozess minutenlang steht.
+    if (gemerkt.has(id)) return gemerkt.get(id);
     const weiter = new Set([...besucht, id]);
     const inhalt = {
       xml: docHash(xml),
       anlagen: stmt.anlList.all(id).map((a) => [a.dateiname, a.sha256]),
       einbindungen: stmt.einbList
         .all(id)
-        .map((e) => [e.dateiname, fingerabdruck(e.ziel_id, weiter)]),
+        .map((e) => [e.dateiname, fingerabdruck(e.ziel_id, weiter, gemerkt)]),
     };
-    return docHash(JSON.stringify(inhalt));
+    const abdruck = docHash(JSON.stringify(inhalt));
+    gemerkt.set(id, abdruck);
+    return abdruck;
   }
 
   /** Eine testmessage_anlagen-Zeile ohne Blob als API-Objekt. */
@@ -2017,30 +2023,34 @@ export function openDb(path) {
             vorgabeHash: row.vorgabe_hash,
           };
       // Direkt aus der Zeile, nicht ueber tmCreate: so wandert die Notiz mit
-      // (tmCreate setzt sie fuer Uploads immer auf null).
-      stmt.tmInsert.run({
-        id: neueId,
-        xml: row.xml,
-        name: (name || '').trim() || (row.name || '(ohne Namen)') + ' (Variante)',
-        // Die Variante legt an, wer sie anlegt; ohne Selbstauskunft bleibt der
-        // Autor des Originals stehen (Altbestand ohne Autor: keiner).
-        autor: (autor || '').trim() || row.autor,
-        nachricht: row.nachricht,
-        fachmodul: row.fachmodul,
-        xjustizVersion: row.xjustiz_version,
-        groesse: row.groesse,
-        notiz: row.notiz,
-        tags: row.tags,
-        entwurf: row.entwurf,
-        fortschritt: row.fortschritt,
-        entscheidungen: row.entscheidungen,
-        bezeichnungen: row.bezeichnungen,
-        ...bindung,
-        ts: stamp,
-      });
-      // Die Variante bekommt die Anlagen mit: die Sendung gehoert zur Nachricht.
-      stmt.anlKopieren.run({ neu: neueId, alt: id });
-      stmt.einbKopieren.run({ neu: neueId, alt: id });
+      // (tmCreate setzt sie fuer Uploads immer auf null). Eine Transaktion:
+      // scheitert das Kopieren der Anlagen (Platte voll), bleibt keine Variante
+      // ohne Anlagen zurueck.
+      db.transaction(() => {
+        stmt.tmInsert.run({
+          id: neueId,
+          xml: row.xml,
+          name: (name || '').trim() || (row.name || '(ohne Namen)') + ' (Variante)',
+          // Die Variante legt an, wer sie anlegt; ohne Selbstauskunft bleibt der
+          // Autor des Originals stehen (Altbestand ohne Autor: keiner).
+          autor: (autor || '').trim() || row.autor,
+          nachricht: row.nachricht,
+          fachmodul: row.fachmodul,
+          xjustizVersion: row.xjustiz_version,
+          groesse: row.groesse,
+          notiz: row.notiz,
+          tags: row.tags,
+          entwurf: row.entwurf,
+          fortschritt: row.fortschritt,
+          entscheidungen: row.entscheidungen,
+          bezeichnungen: row.bezeichnungen,
+          ...bindung,
+          ts: stamp,
+        });
+        // Die Variante bekommt die Anlagen mit: die Sendung gehoert zur Nachricht.
+        stmt.anlKopieren.run({ neu: neueId, alt: id });
+        stmt.einbKopieren.run({ neu: neueId, alt: id });
+      })();
       return { id: neueId, entry: tmEntry(stmt.tmGet.get(neueId)) };
     },
 
@@ -2151,9 +2161,11 @@ export function openDb(path) {
 
     /** Löschen. Gibt true, wenn eine Zeile entfernt wurde. */
     tmDelete(id) {
-      stmt.anlDelAlle.run(id);
-      stmt.einbDelAlle.run(id);
-      return stmt.tmDel.run(id).changes > 0;
+      return db.transaction(() => {
+        stmt.anlDelAlle.run(id);
+        stmt.einbDelAlle.run(id);
+        return stmt.tmDel.run(id).changes > 0;
+      })();
     },
 
     // ── Anlagen (Testsendung, ADR 0024) ─────────────────────────────────
@@ -2186,17 +2198,19 @@ export function openDb(path) {
       if (daten.length > ANLAGE_MAX) return { fehler: 'datei-zu-gross' };
       if (stmt.anlSumme.get(id, dateiname).summe + daten.length > SENDUNG_MAX)
         return { fehler: 'sendung-zu-gross' };
-      stmt.einbDel.run(id, dateiname); // je Platz eine Quelle
-      stmt.anlPut.run({
-        id,
-        dateiname,
-        mime: mime || null,
-        groesse: daten.length,
-        sha256: createHash('sha256').update(daten).digest('hex'),
-        daten,
-        autor: autor || null,
-        ts: ts ?? Date.now(),
-      });
+      db.transaction(() => {
+        stmt.einbDel.run(id, dateiname); // je Platz eine Quelle
+        stmt.anlPut.run({
+          id,
+          dateiname,
+          mime: mime || null,
+          groesse: daten.length,
+          sha256: createHash('sha256').update(daten).digest('hex'),
+          daten,
+          autor: autor || null,
+          ts: ts ?? Date.now(),
+        });
+      })();
       return { anlage: anlZeile(stmt.anlGet.get(id, dateiname)) };
     },
 
@@ -2279,6 +2293,11 @@ export function openDb(path) {
      * das Paket, wie es abgenommen wurde, samt fachlichem Fingerabdruck. Gibt
      * entry oder null.
      */
+    /** Fachlicher Fingerabdruck der Testsendung (siehe `fingerabdruck`). */
+    tmFingerabdruck(id) {
+      return fingerabdruck(id);
+    },
+
     tmAbnahmeSetzen(id, { kommentar, zip } = {}, ts) {
       const r = stmt.tmAbnSet.run({
         id,
@@ -2496,6 +2515,11 @@ export function openDb(path) {
           zuletztAktualisiert: b.zuletzt ?? null,
         },
       };
+    },
+
+    /** Zustandspruefung: wirft, wenn die Datenbank nicht antwortet. */
+    bereit() {
+      db.prepare('SELECT 1').get();
     },
 
     close() {

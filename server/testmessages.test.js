@@ -591,7 +591,7 @@ test('tmDuplicate: die Variante traegt ihren Ersteller, sonst den des Originals'
 async function start(t) {
   const db = openDb(':memory:');
   const app = createApp(db, {});
-  const srv = app.listen(0);
+  const srv = app.listen(0, '127.0.0.1');
   await new Promise((res) => srv.once('listening', res));
   const base = `http://127.0.0.1:${srv.address().port}/api`;
   t.after(() => {

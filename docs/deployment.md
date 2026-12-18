@@ -24,21 +24,34 @@ cd .. && npm run start:prod     # baut die SPA und startet den Server
 # oder getrennt: npm run build  &&  npm run server
 ```
 
-- **Env:** `XJP_PORT` (Default 3001), `XJP_HOST` (Bind-Adresse, Default alle Interfaces — hinter Reverse-Proxy `127.0.0.1` setzen), `XJP_DB` (Default `server/data/profiles.db`, WAL-Modus), `XJP_AG_KEY` (gemeinsamer Schlüssel der BLK-AG-Rolle für Abnahmen, [ADR 0012](adr/0012-abnahme-rollenkonzept.md) — leer lassen = keine AG-Rolle, Verhalten wie zuvor; setzt HTTPS am Reverse-Proxy voraus).
+- **Env:** `XJP_PORT` (Default 3001), `XJP_HOST` (Bind-Adresse, Default alle Interfaces — hinter Reverse-Proxy `127.0.0.1` setzen), `XJP_DB` (Default `server/data/profiles.db`, WAL-Modus), `XJP_AG_KEY` (gemeinsamer Schlüssel der BLK-AG-Rolle für Abnahmen, [ADR 0012](adr/0012-abnahme-rollenkonzept.md) — leer lassen = keine AG-Rolle, Verhalten wie zuvor; setzt HTTPS am Reverse-Proxy voraus), `TZ` (Tagesgrenzen der Nutzungszahlen), `HTTPS_PROXY`/`NO_PROXY` (ausgehender HTTP-Proxy für die beiden Durchreichen; braucht Node ≥ 22.21 bzw. ≥ 24.5).
+- **Zustandsprüfung:** `GET /api/health` → `{"ok":true}` bzw. 503, wenn die Datenbank nicht antwortet.
 - **Entwicklung:** `npm run dev` startet `ng serve` (Port 4200) und das Backend (3001) parallel; `proxy.conf.json` reicht `/api`, `/xrep-api` und `/xjustiz-api` an ihre Ziele weiter.
 - **Absicherung:** Einzelnutzer ohne Auth — vor die App gehört ein Reverse-Proxy/internes Netz (TLS, Zugriffsschutz). Alternativ bleiben für Codelisten der CORS-Fallback in `CodelistService.xrepFetch` (mit Nutzer-Zustimmung) und der Datei-Import („Codelisten: Datei…") ohne Netzabruf.
 
 Die frühere Python-Variante liegt als Referenz unter `legacy/xrep-proxy.py`.
 
-## Raspberry Pi (xjw.freiheits.de/profilierer)
+## Auslieferung an den Betreiber (Red Hat Enterprise Linux)
 
-Produktiv läuft der Profilierer auf dem Raspberry Pi neben den XJustiz-Tools (XJW): eigener systemd-Service (`xjustiz-profilierer`, Node auf `127.0.0.1:3001`), eingebunden als Unterpfad `/profilierer` in den bestehenden nginx-vhost `xjw.freiheits.de` (Snippet-Include; TLS vom vorhandenen certbot-Zertifikat). Die SPA wird dafür mit `--base-href /profilierer/` gebaut; nginx strippt den Präfix, der Server läuft intern an der Wurzel. Die API-Aufrufe der Stores sind deshalb **relativ** (`api/…` statt `/api/…`).
+Zielplattform des Betriebs ist RHEL 9 oder 10 bei einem Dienstleister. Ausgeliefert wird ein Paket, das auf dem Zielsystem nur entpackt wird:
+
+```
+npm run paket -- --mit-abhaengigkeiten   # → dist/paket/xjustiz-profilierer-<JJMMTT>-<commit>-komplett.tar.gz (+ .sha256)
+```
+
+`deploy/paket.sh` baut die SPA (`--base-href <pfad>` für einen Unterpfad), legt den Server ohne Tests und Daten dazu, auf Wunsch samt `server/node_modules` (plattformunabhängig: `better-sqlite3` bringt die Linux-Binärdateien für x86_64 und aarch64 im npm-Paket mit), dazu die Vorlagen aus `deploy/rhel/` (systemd-Unit mit Härtung, nginx-Server-Block, Sicherungs-Timer), das Betriebshandbuch und eine Datei `STAND` mit Commit und Bauzeit. Ein Bau aus einem Arbeitsverzeichnis mit uncommitteten Änderungen trägt `+geaendert` im Namen.
+
+Installation, Konfiguration, SELinux/firewalld, Sicherung, Update und Störungen stehen im [Betriebshandbuch](betriebshandbuch.md) und nur dort. Ändert sich etwas Betriebsrelevantes (Umgebungsvariablen, Ports, Grenzwerte, ausgehende Ziele, Datenbankschema), das Handbuch und die Vorlagen im selben Zug nachziehen.
+
+## Bisherige Instanz: Raspberry Pi (xjw.freiheits.de/profilierer)
+
+Bis zur Übergabe läuft der Profilierer auf dem Raspberry Pi neben den XJustiz-Tools (XJW): eigener systemd-Service (`xjustiz-profilierer`, Node auf `127.0.0.1:3001`), eingebunden als Unterpfad `/profilierer` in den bestehenden nginx-vhost `xjw.freiheits.de` (Snippet-Include; TLS vom vorhandenen certbot-Zertifikat). Die SPA wird dafür mit `--base-href /profilierer/` gebaut; nginx strippt den Präfix, der Server läuft intern an der Wurzel. Die API-Aufrufe der Stores sind deshalb **relativ** (`api/…` statt `/api/…`).
 
 Ablauf, Skripte und Rollback: [`deploy/README.md`](../deploy/README.md) (`deploy/deploy.sh` → rsync auf den Pi → `sudo bash pi/02-install-app.sh`). Die DB liegt auf dem Pi unter `/var/lib/xjustiz-profilierer/profiles.db`; Deploys fassen sie nie an. **Achtung:** bewusst ohne Zugriffsschutz — die Profil-API ist öffentlich les- und schreibbar.
 
 ## Datenhaltung
 
-Profilierungen liegen in der SQLite-DB des Backends (`XJP_DB`) — **Backup = diese Datei** (bei WAL zusätzlich `*-wal`/`*-shm`) sichern. Der Codelisten-Cache und einige UI-Flags bleiben clientseitig im `localStorage` (`xjp.clcache`, `xjp.corsproxy`, Migrations-Marker `xjp.migrated`). Profile lassen sich weiterhin als JSON exportieren/importieren. Datenmodell und Migration: [data-model.md](data-model.md).
+Profilierungen liegen in der SQLite-DB des Backends (`XJP_DB`) — **Backup = diese Datei**, im laufenden Betrieb über `sqlite3 .backup` (ein bloßes Kopieren der Hauptdatei verfehlt im WAL-Modus die jüngsten Änderungen). Der Codelisten-Cache und einige UI-Flags bleiben clientseitig im `localStorage` (`xjp.clcache`, `xjp.corsproxy`, Migrations-Marker `xjp.migrated`). Profile lassen sich weiterhin als JSON exportieren/importieren. Datenmodell und Migration: [data-model.md](data-model.md).
 
 ### Produktivstand lokal spiegeln
 
@@ -51,6 +64,6 @@ Die Instanz zählt seit [ADR 0021](adr/0021-nutzungszahlen-als-aggregat.md) ihre
 Zu wissen für den Betrieb:
 
 - Den Header schickt **jeder** Client mit, auch externe — sichtbar sind die Zahlen aber nur der AG-Rolle (`GET /api/kennzahlen` und die Ansicht prüfen `XJP_AG_KEY`). Ohne konfigurierten Schlüssel gibt es beides nicht.
-- Tagesgrenzen sind die **lokalen** des Servers; die systemd-Unit sollte daher in der erwarteten Zeitzone laufen (Pi: Europe/Berlin).
+- Tagesgrenzen sind die **lokalen** des Servers; die systemd-Unit sollte daher in der erwarteten Zeitzone laufen (die Vorlage setzt `TZ=Europe/Berlin`).
 - Beim Herunterfahren über `SIGTERM`/`SIGINT` schreibt der Puffer noch weg; ein `SIGKILL` verliert bis zu fünf Sekunden Zugriffe.
 - Abschalten lässt sich die Zählung im Code an einer Stelle (`createApp(db, { nutzung: false })`); ein DB-Restore dreht auch die Nutzungszahlen zurück.

@@ -1,4 +1,18 @@
-# Deployment: Raspberry Pi, https://xjw.freiheits.de/profilierer
+# Deployment
+
+| Datei | Wofür |
+| --- | --- |
+| `paket.sh` | baut das Auslieferungspaket (`npm run paket`), siehe [Betriebshandbuch](../docs/betriebshandbuch.md), Abschnitt 4.1 |
+| `rhel/` | Vorlagen für Red Hat Enterprise Linux 9/10: systemd-Unit, nginx-Server-Block, Sicherungs-Dienst und -Timer |
+| `deploy.sh`, `pi/` | Ablauf der bisherigen Instanz auf dem Raspberry Pi (unten) |
+| `db-spiegeln.sh` | holt eine Kopie der Produktiv-Datenbank auf den Entwicklungsrechner (unten) |
+
+**Zielplattform des Betriebs ist RHEL** bei einem Dienstleister. Was dort zu tun ist, steht
+vollständig im [Betriebshandbuch](../docs/betriebshandbuch.md); die Dateien unter `rhel/`
+sind dessen Vorlagen und reisen im Paket mit. Der Rest dieser Seite beschreibt die
+bisherige Instanz und bleibt als Beleg erhalten — für RHEL ist er nicht zu verwenden.
+
+## Bisherige Instanz: Raspberry Pi, https://xjw.freiheits.de/profilierer
 
 Der Profilierer läuft auf demselben Pi wie die XJustiz-Tools (XJW), als
 eigener Node-Service (`127.0.0.1:3001`) hinter dem vorhandenen nginx-vhost
@@ -47,8 +61,8 @@ ausgerollt (`XJW/deploy/deploy.sh` + `sudo bash pi/02-install-app.sh`).
 
 - Status/Logs: `systemctl status xjustiz-profilierer`,
   `journalctl -u xjustiz-profilierer -f`
-- Daten: `/var/lib/xjustiz-profilierer/profiles.db` (WAL —
-  **Backup = profiles.db + profiles.db-wal + profiles.db-shm**).
+- Daten: `/var/lib/xjustiz-profilierer/profiles.db` (WAL — **Backup im Betrieb über
+  `sqlite3 .backup`**, bei gestopptem Dienst `profiles.db` samt `-wal`/`-shm`).
   Deploys fassen die DB nie an.
 - Ports: 3001 nur auf `127.0.0.1` (`XJP_HOST`), XJW bleibt auf 8888.
 

@@ -378,6 +378,10 @@ export class TestmessageCreateService {
    * nie.
    */
   async fortsetzen(entry: TestmessageEntry): Promise<void> {
+    // Erst die offene Sitzung sichern, dann eine Notfallkopie dieses Eintrags
+    // nachtragen — beides, bevor sein Stand vom Server geladen wird.
+    await this.autosave.flush();
+    await this.autosave.flushNotfallkopien(entry.id);
     const stand = await this.store.loadEntscheidungen(entry.id);
     if (!stand)
       throw new Error('Kein Entscheidungsstand gespeichert — Nachricht wird nur geöffnet.');

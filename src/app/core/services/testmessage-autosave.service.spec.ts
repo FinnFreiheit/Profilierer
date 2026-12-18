@@ -51,6 +51,8 @@ describe('TestmessageAutosaveService (#105)', () => {
   let patched: { id: string; patch: Record<string, unknown> }[];
   /** Backend-Stub schlaegt fehl (Ausfall simulieren). */
   let backendTot: boolean;
+  /** Index des Servers: was `entries()` nach einem `refresh` zeigt. */
+  let eintraege: { id: string; aktualisiert: number; name?: string; autor?: string }[];
 
   /** Entprellung ablaufen lassen und den ausgeloesten Schreibvorgang abwarten. */
   async function entprellen(): Promise<void> {
@@ -70,6 +72,7 @@ describe('TestmessageAutosaveService (#105)', () => {
     created = [];
     patched = [];
     backendTot = false;
+    eintraege = [];
     localStorage.clear();
     jasmine.clock().install();
     TestBed.configureTestingModule({
@@ -77,7 +80,11 @@ describe('TestmessageAutosaveService (#105)', () => {
         {
           provide: TestmessageStoreService,
           useValue: {
-            entries: () => [],
+            entries: () => eintraege,
+            refresh: async () => {
+              if (backendTot) throw new Error('Backend weg');
+            },
+            loadVorgabe: async () => null,
             create: async (input: TestmessageInput) => {
               if (backendTot) throw new Error('Backend weg');
               created.push(input);
@@ -325,6 +332,7 @@ describe('TestmessageAutosaveService (#105)', () => {
     });
 
     it('nachtragen beim Start raeumt liegengebliebene Kopien', async () => {
+      eintraege = [{ id: 'id-alt', aktualisiert: 0 }];
       localStorage.setItem(
         'xjp.notfall-nachricht.id-alt',
         JSON.stringify({ id: 'id-alt', patch: { xml: '<x/>' }, ts: 0 }),
@@ -334,6 +342,92 @@ describe('TestmessageAutosaveService (#105)', () => {
 
       expect(patched).toEqual([{ id: 'id-alt', patch: { xml: '<x/>' } }]);
       expect(localStorage.getItem('xjp.notfall-nachricht.id-alt')).toBeNull();
+    });
+
+    const KOPIE = 'xjp.notfall-nachricht.';
+    const TS = new Date(2026, 11, 18, 14, 5).getTime();
+    const lege = (id: string, basis: number | null): void =>
+      localStorage.setItem(
+        KOPIE + id,
+        JSON.stringify({ id, patch: { xml: INSTANCE }, ts: TS, basis }),
+      );
+
+    it('die Kopie merkt sich den Server-Stand, auf dem sie aufsetzt', async () => {
+      eintraege = [{ id: 'id-1', aktualisiert: 42 }];
+      bearbeitungOeffnen();
+      backendTot = true;
+      state.setElementProfile(`${M}/vorname`, { beispiel: 'Erika' });
+      await entprellen();
+
+      expect(JSON.parse(localStorage.getItem(KOPIE + 'id-1')!).basis).toBe(42);
+    });
+
+    // Der Befund aus dem Uebergabe-Review: die alte Kopie ueberschrieb blind.
+    it('ueberschreibt keinen Eintrag, der sich seit der Kopie geaendert hat', async () => {
+      eintraege = [{ id: 'id-alt', aktualisiert: 9, name: 'Klage', autor: 'Erika' }];
+      lege('id-alt', 5);
+
+      await svc.flushNotfallkopien();
+
+      expect(patched.length).toBe(0);
+      expect(created.length).toBe(1);
+      expect(created[0]!.name).toBe('Klage (Notfallkopie 18.12. 14:05)');
+      expect(created[0]!.autor).toBe('Erika');
+      expect(created[0]!.entwurf).toBeTrue();
+      expect(localStorage.getItem(KOPIE + 'id-alt')).toBeNull();
+    });
+
+    it('legt fuer einen geloeschten Eintrag eine eigene Nachricht an, ohne nachzufragen', async () => {
+      lege('id-weg', 5);
+
+      await svc.flushNotfallkopien();
+
+      expect(patched.length).toBe(0);
+      expect(created[0]!.name).toBe(`${M} (Notfallkopie 18.12. 14:05)`);
+      // Kein prompt() aus dem Hintergrund: ohne bekannten Namen ein Platzhalter.
+      expect(created[0]!.autor).toBe('unbekannt');
+    });
+
+    // Frueher loeschte der erste erfolgreiche Autosave jede Kopie dieser id —
+    // auch die aus einer frueheren Sitzung, deren Stand nie geschrieben wurde.
+    it('ein erfolgreicher Autosave laesst eine fremde Kopie liegen', async () => {
+      lege('id-1', 5);
+      bearbeitungOeffnen();
+      state.setElementProfile(`${M}/vorname`, { beispiel: 'Erika' });
+
+      await entprellen();
+
+      expect(patched.length).toBe(1);
+      expect(localStorage.getItem(KOPIE + 'id-1')).not.toBeNull();
+    });
+
+    it('vor dem Oeffnen wird genau die Kopie dieser Nachricht nachgetragen', async () => {
+      eintraege = [
+        { id: 'id-1', aktualisiert: 5 },
+        { id: 'id-2', aktualisiert: 5 },
+      ];
+      lege('id-1', 5);
+      lege('id-2', 5);
+      bearbeitungOeffnen('id-2'); // id-2 ist offen: der allgemeine Nachtrag laesst sie aus
+
+      await svc.flushNotfallkopien('id-1');
+      expect(patched.map((p) => p.id)).toEqual(['id-1']);
+
+      await svc.flushNotfallkopien();
+      expect(patched.map((p) => p.id)).toEqual(['id-1']);
+      expect(localStorage.getItem(KOPIE + 'id-2')).not.toBeNull();
+    });
+
+    it('das bewusste Speichern raeumt die eigene Kopie weg', async () => {
+      bearbeitungOeffnen();
+      backendTot = true;
+      state.setElementProfile(`${M}/vorname`, { beispiel: 'Erika' });
+      await entprellen();
+      expect(localStorage.getItem(KOPIE + 'id-1')).not.toBeNull();
+
+      svc.explizitGespeichert();
+
+      expect(localStorage.getItem(KOPIE + 'id-1')).toBeNull();
     });
   });
 

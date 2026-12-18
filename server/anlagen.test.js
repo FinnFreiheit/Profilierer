@@ -80,7 +80,7 @@ test('anlEntfernen', (t) => {
 
 async function server(t) {
   const db = openDb(':memory:');
-  const srv = createApp(db, { nutzung: false, agKey: 'ag' }).listen(0);
+  const srv = createApp(db, { nutzung: false, agKey: 'ag' }).listen(0, '127.0.0.1');
   await new Promise((res) => srv.once('listening', res));
   t.after(() => {
     srv.close();

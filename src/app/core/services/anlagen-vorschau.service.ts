@@ -3,7 +3,13 @@ import { AnlageEntry } from '../../models/testmessage.model';
 import { AnlagenStoreService } from './anlagen-store.service';
 import { SendungService } from './sendung.service';
 import { ToastService } from './toast.service';
-import { VorschauArt, alsText, vorschauArt } from '../util/anlage-vorschau.util';
+import {
+  VorschauArt,
+  alsText,
+  eigenesDokumentErlaubt,
+  vorschauArt,
+  vorschauTyp,
+} from '../util/anlage-vorschau.util';
 
 /** Was der Vorschau-Dialog zeigt. */
 export interface AnlagenVorschau {
@@ -13,6 +19,8 @@ export interface AnlagenVorschau {
   anlage: AnlageEntry | null;
   /** Objekt-URL fuer pdf/bild (und den Knopf "In neuem Tab"). */
   url: string;
+  /** Ob die Objekt-URL als eigenes Dokument geoeffnet werden darf (SVG nicht). */
+  neuerTab: boolean;
   /** Text fuer xml/text, sonst ''. */
   text: string;
 }
@@ -48,8 +56,9 @@ export class AnlagenVorschauService {
     const anlage = this.sendung.anlagen().find((a) => a.dateiname === dateiname) ?? null;
     const art = vorschauArt(dateiname, anlage?.mime ?? blob.type);
     // Der Typ der Objekt-URL folgt der Art — sonst bietet der Browser ein als
-    // octet-stream abgelegtes PDF zum Download an, statt es zu zeigen.
-    const typ = art === 'pdf' ? 'application/pdf' : blob.type || 'application/octet-stream';
+    // octet-stream abgelegtes PDF zum Download an, statt es zu zeigen. Er kommt
+    // aus einer festen Tabelle, nie aus dem Upload (siehe vorschauTyp).
+    const typ = vorschauTyp(art, dateiname, anlage?.mime ?? blob.type);
     const text =
       art === 'xml' || art === 'text' ? alsText(new Uint8Array(await blob.arrayBuffer())) : '';
     this.schliesse();
@@ -58,6 +67,7 @@ export class AnlagenVorschauService {
       art,
       anlage,
       url: URL.createObjectURL(new Blob([blob], { type: typ })),
+      neuerTab: eigenesDokumentErlaubt(typ),
       text,
     });
   }

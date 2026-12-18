@@ -55,6 +55,8 @@ xjustiz-profilierer/
 ├── design-system/            Generierter Design-System-Spiegel (Karten + CSS) für Claude Design (ADR 0022)
 ├── design/                    Canvas-Artboards aus Claude Design (Uebersicht v4, Editor v4 — Belege, kein Quellcode)
 ├── server/                    Backend (Node/Express + SQLite): Profil-API /api, liefert prod. SPA + /xrep-api
+├── deploy/                    paket.sh (Auslieferungspaket), rhel/ (Vorlagen für den Betrieb auf RHEL: systemd, nginx,
+│                              Sicherung), pi/ + deploy.sh (bisherige Instanz), db-spiegeln.sh
 ├── proxy.conf.json            Dev-Proxy /xrep-api → xrepository.de, /api → localhost:3001 (Backend)
 ├── scripts/test-headless.mjs  Headless-Testlauf (setzt CHROME_BIN via puppeteer)
 ├── scripts/gen-schema-manifest.mjs  Erzeugt public/schemas/index.json aus den Versionsordnern
@@ -76,6 +78,7 @@ Node ≥ 22.12 nötig (Angular 20). Die Anforderung steht in `.nvmrc` (24) und i
 - **Dev-Server:** `npm start` (`ng serve`, Port 4200) — inkl. Dev-Proxy für XRepository (`/xrep-api/…`) und Profil-API (`/api` → Backend). Backend separat: `npm run server` (Port 3001) oder beides parallel: `npm run dev`. Einmalig `cd server && npm install`.
 - **Backend/DB:** Profilierungen liegen in SQLite (`server/`, Node/Express); der Store spricht `/api` per fetch an. Produktiv `npm run start:prod` (Server liefert SPA + `/api` + `/xrep-api` same-origin). Env `XJP_PORT`/`XJP_DB`. Siehe [ADR 0007](docs/adr/0007-datenbank-backend.md).
 - **Build:** `npm run build` (Ausgabe nach `dist/`).
+- **Auslieferung:** Betrieben wird die Anwendung von einem Dienstleister auf Red Hat Enterprise Linux. `npm run paket -- --mit-abhaengigkeiten` (`deploy/paket.sh`) schnürt das Paket nach `dist/paket/`; Vorlagen unter `deploy/rhel/`, Ablauf im [Betriebshandbuch](docs/betriebshandbuch.md). Betriebsrelevante Änderungen (Env, Ports, Grenzwerte, ausgehende Ziele, DB-Schema) dort und in den Vorlagen nachziehen.
 - **Produktivdaten lokal:** `npm run db:spiegeln` holt die DB vom Pi (`pi@pi.local`, Env `XJP_PI`) und ersetzt die lokale — mit Sicherung `profiles.db.vor-prod-kopie-JJMMTT-hhmm`, nur lesend auf dem Server. Vorher das lokale Backend stoppen. Siehe [deploy/README.md](deploy/README.md).
 - **Unit-Tests (headless):** `npm run test:ci` — nutzt das per puppeteer installierte Chrome-for-Testing (kein System-Chrome nötig). Einmalig: `npx puppeteer browsers install chrome`. Backend-Tests separat: `npm run test:server` (node --test, In-Memory-SQLite).
 - **Prüfkette vor dem Commit:** `npm run check` — Lint, Formatprüfung, Frontend-Tests, Backend-Tests, Build. Genau das fährt auch CI (`.github/workflows/ci.yml`, bei Push auf `main` und bei jedem PR). Einzeln: `npm run lint`, `npm run lint:fix`, `npm run format`, `npm run format:check`.

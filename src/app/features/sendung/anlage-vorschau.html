@@ -5,7 +5,7 @@
         <code class="vorschauName" [title]="v.dateiname">{{ v.dateiname }}</code>
         <span class="vorschauDaten">{{ kenndaten() }}</span>
       </div>
-      @if (v.art === 'pdf' || v.art === 'bild') {
+      @if (v.neuerTab) {
         <a
           class="sendungKnopf"
           [href]="sichereUrl()"

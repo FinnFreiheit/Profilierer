@@ -121,6 +121,15 @@ describe('ExportService (Schematron)', () => {
     expect(sch()).toContain('(Kontext:');
   });
 
+  it('entschaerft "--" auch im Szenarionamen des Dateikopfs', () => {
+    state.meta.set({ name: 'NJ1 -- Mitteilung' });
+    svc.exportSchematron();
+    expect(sch()).toContain('Szenario: NJ1 – Mitteilung');
+    expect(new DOMParser().parseFromString(sch(), 'application/xml').querySelector('parsererror'))
+      .withContext('Schematron bleibt wohlgeformt')
+      .toBeNull();
+  });
+
   it('entschaerft "--" in Kommentaren (XML-Kommentar-Verbot)', () => {
     state.setElementProfile(`${M}/az`, { status: 's1', anmerkung: 'A -- B ---- C' });
     svc.exportSchematron();

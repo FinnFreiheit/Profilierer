@@ -189,7 +189,9 @@ export class TreeNode {
     e.stopPropagation();
     const ex = this.state.exclStatus();
     if (!ex) {
-      this.toast.show('Kein Status mit Wirkung „ausgeschlossen" konfiguriert (siehe „Status…").');
+      this.toast.show(
+        'Kein Status mit Wirkung „ausgeschlossen" konfiguriert (siehe ⋯ › „Antworten anpassen…").',
+      );
       return;
     }
     const isExcl = this.vm().hideIsExcl;

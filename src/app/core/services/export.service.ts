@@ -261,7 +261,7 @@ export class ExportService {
     let sch = `<?xml version="1.0" encoding="UTF-8"?>
 <!--
   Schematron-Profilierung für ${msgName}
-  Szenario: ${meta.name || '(ohne Namen)'}
+  Szenario: ${this.escComment(meta.name || '(ohne Namen)')}
   XJustiz-Version: ${this.state.version()}
   Erzeugt: ${new Date().toISOString().slice(0, 10)} mit dem XJustiz Profilierer
   Hinweis: Diese Regeln gelten ZUSÄTZLICH zur Validierung gegen das XJustiz-Schema (XSD).
@@ -420,7 +420,7 @@ export class ExportService {
     };
     if (!instanz) {
       lines.push(
-        `<!-- Beispielnachricht (Entwurf) für Szenario "${this.state.meta().name || ''}" — generiert mit dem XJustiz Profilierer.`,
+        `<!-- Beispielnachricht (Entwurf) für Szenario "${this.escComment(this.state.meta().name || '')}" — generiert mit dem XJustiz Profilierer.`,
         `     Platzhalterwerte und Codelisten-Angaben (listURI/listVersionID) sind fachlich zu prüfen. -->`,
       );
       // Warnkommentar bei Schema-Erweiterungen (#98): das Beispiel-XML bleibt
@@ -552,7 +552,8 @@ export class ExportService {
       if (vorkommen) {
         for (const { node: cn, ausp: a } of vorkommen) {
           if (this.state.wirkungOf(cn.path) === 'ausgeschlossen') continue;
-          if (!instanz) lines.push(IND.repeat(depth) + `<!-- Ausprägung: ${a.name} -->`);
+          if (!instanz)
+            lines.push(IND.repeat(depth) + `<!-- Ausprägung: ${this.escComment(a.name)} -->`);
           emitInstance(cn, depth, name);
         }
         return;

@@ -26,6 +26,32 @@ import { HAUPTNAME, dateienPlanen, plaetzeLesen, pruefen } from './pruefung.js';
 const befund = (regel, dateiname, text) => ({ regel, schwere: 'fehler', dateiname, text });
 
 /**
+ * Darf dieser Name als Eintrag ins ZIP? Der Name eines Platzes kommt aus der
+ * XML der Nachricht und ist damit frei waehlbar: Pfadanteile (`../x.pdf`,
+ * `/etc/x`) wuerden beim Entpacken auf der Empfaengerseite aus dem Zielordner
+ * herausfuehren, und ein Platz namens `xjustiz_nachricht.xml` ersetzte die
+ * Hauptnachricht durch eine Anlage.
+ */
+export function zipNameErlaubt(name) {
+  return (
+    !!name &&
+    !/[\\/]/.test(name) &&
+    name !== '.' &&
+    name !== '..' &&
+    name.toLowerCase() !== HAUPTNAME.toLowerCase()
+  );
+}
+
+/** XML lesen; null, wenn sie nicht wohlgeformt ist (Negativtests sind erlaubt). */
+function lesen(xml) {
+  try {
+    return new DOMParser({ onError: () => {} }).parseFromString(xml, 'application/xml');
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Plan der Sendung ohne Bytes zu erzeugen: Plaetze, Quelle je Datei, Befunde.
  * Eingebundene Testnachrichten werden rekursiv aufgeloest — ihre Plaetze und
  * Dateien kommen flach dazu (im Umschlag gibt es keine Ordner), `herkunft`
@@ -39,11 +65,31 @@ export function planen(quelle, laden = () => null) {
   const dateien = [];
   const ohnePlatz = [];
   const extra = [];
+  // Jede eingebundene Nachricht wird nur einmal aufgeloest: liegt sie auf
+  // mehreren Plaetzen, braechten ihre Anlagen sonst je Platz dieselben Dateien
+  // noch einmal — und ueber mehrere Ebenen waechst der Aufwand exponentiell.
+  const aufgeloest = new Set();
 
   const ebene = (q, besucht, herkunft) => {
-    const eigene = plaetzeLesen(new DOMParser().parseFromString(q.xml, 'application/xml')).map(
-      (p) => (herkunft ? { ...p, herkunft } : p),
-    );
+    const doc = lesen(q.xml);
+    if (!doc)
+      extra.push(
+        befund(
+          'xml-unlesbar',
+          herkunft ? q.name : HAUPTNAME,
+          'Die XML ist nicht wohlgeformt — ihre Plätze für Anlagen lassen sich nicht lesen.',
+        ),
+      );
+    const eigene = (doc ? plaetzeLesen(doc) : []).map((p) => (herkunft ? { ...p, herkunft } : p));
+    for (const p of eigene)
+      if (!zipNameErlaubt(p.dateiname))
+        extra.push(
+          befund(
+            'dateiname-unzulaessig',
+            p.dateiname,
+            'Der Dateiname enthält einen Pfad oder heißt wie die Hauptnachricht — die Datei kommt nicht ins Paket.',
+          ),
+        );
     const uploads = new Map(q.anlagen.map((a) => [a.dateiname, a.daten]));
     const ziele = new Map();
     for (const e of q.einbindungen ?? []) {
@@ -92,6 +138,8 @@ export function planen(quelle, laden = () => null) {
     for (const d of geplant)
       if (d.quelle === 'testnachricht') {
         const ziel = ziele.get(d.dateiname);
+        if (ziel.id && aufgeloest.has(ziel.id)) continue;
+        if (ziel.id) aufgeloest.add(ziel.id);
         ebene(ziel, new Set([...besucht, ziel.id]), ziel.name);
       }
   };
@@ -124,7 +172,7 @@ export async function bauen(quelle, laden) {
   }
   const zip = new JSZip();
   zip.file(HAUPTNAME, quelle.xml);
-  for (const [name, b] of bytes) zip.file(name, b);
+  for (const [name, b] of bytes) if (zipNameErlaubt(name)) zip.file(name, b);
   return {
     zip: await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }),
     plan,

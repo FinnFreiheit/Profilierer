@@ -58,7 +58,7 @@ test('ein neuer Export aendert den Abnahme-Stand nicht (Platzhalter, Testsignatu
 
 test('HTTP: Abnahme baut das Paket, GET liefert dieselben Bytes', async (t) => {
   const db = openDb(':memory:');
-  const srv = createApp(db, { nutzung: false, agKey: 'ag' }).listen(0);
+  const srv = createApp(db, { nutzung: false, agKey: 'ag' }).listen(0, '127.0.0.1');
   await new Promise((res) => srv.once('listening', res));
   t.after(() => {
     srv.close();

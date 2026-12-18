@@ -101,6 +101,10 @@ export class TestmessageEditService {
     await this.autosave.flush();
     await this.persistence.flushAutosave();
     this.gefragtFuer = null;
+    // Eine Notfallkopie dieser Nachricht (Ausfall in einer frueheren Sitzung)
+    // nachtragen, bevor der Serverstand geladen wird — sonst arbeitete man am
+    // alten Stand weiter und die Aenderungen aus dem Ausfall waeren weg.
+    await this.autosave.flushNotfallkopien(entry.id);
     const xml = await this.store.loadXml(entry.id);
     if (xml == null) throw new Error('Nachricht nicht gefunden.');
     await this.persistence.ensureSchema(entry.xjustizVersion);

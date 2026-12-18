@@ -1,0 +1,45 @@
+[Unit]
+Description=XJustiz Profilierer (Weboberflaeche, API, Durchreichen)
+Documentation=file:///opt/xjustiz-profilierer/docs/betriebshandbuch.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xjp
+Group=xjp
+WorkingDirectory=/opt/xjustiz-profilierer
+Environment=NODE_ENV=production
+Environment=XJP_PORT=3001
+# Nur der Reverse-Proxy auf demselben Rechner darf den Prozess erreichen.
+Environment=XJP_HOST=127.0.0.1
+Environment=XJP_DB=/var/lib/xjustiz-profilierer/profiles.db
+# Tagesgrenzen der Nutzungszahlen, unabhaengig von der Zeitzone des Systems.
+Environment=TZ=Europe/Berlin
+# Geheimnisse (XJP_AG_KEY) und ein ausgehender Proxy (HTTPS_PROXY,
+# NODE_USE_ENV_PROXY) stehen nicht hier, sondern in
+# /etc/sysconfig/xjustiz-profilierer, root:root 0600. "-" = Datei ist optional.
+EnvironmentFile=-/etc/sysconfig/xjustiz-profilierer
+# node aus dem AppStream-Modul (dnf module install nodejs:24).
+ExecStart=/usr/bin/node /opt/xjustiz-profilierer/server/index.js
+Restart=always
+RestartSec=10
+
+StandardOutput=journal
+StandardError=journal
+
+# Haertung
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/xjustiz-profilierer
+
+[Install]
+WantedBy=multi-user.target

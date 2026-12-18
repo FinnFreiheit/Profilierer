@@ -41,6 +41,44 @@ export function vorschauArt(dateiname: string, mime?: string | null): VorschauAr
   return 'binaer';
 }
 
+/** Rasterbilder, die der Browser als eigenes Dokument gefahrlos zeigt. */
+const RASTER: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+};
+const RASTER_TYPEN = new Set(Object.values(RASTER));
+
+/**
+ * Der Medientyp, unter dem die Vorschau eine Datei als Objekt-URL anbietet.
+ *
+ * Nie der Typ, den der Hochladende mitgeschickt hat: eine Objekt-URL gehoert
+ * zur Herkunft der Anwendung, und ein als `text/html` abgelegtes „Bild" liefe
+ * beim Oeffnen in einem eigenen Tab als Seite der Anwendung — mit Zugriff auf
+ * den dort gemerkten Schluessel der Abnahme-Rolle. Deshalb eine feste Tabelle;
+ * alles Unbekannte wird zu `application/octet-stream`.
+ */
+export function vorschauTyp(art: VorschauArt, dateiname: string, mime?: string | null): string {
+  if (art === 'pdf') return 'application/pdf';
+  if (art !== 'bild') return 'application/octet-stream';
+  const e = endung(dateiname);
+  if (RASTER[e]) return RASTER[e];
+  const m = (mime ?? '').toLowerCase();
+  if (e === 'svg' || m === 'image/svg+xml') return 'image/svg+xml';
+  return RASTER_TYPEN.has(m) ? m : 'application/octet-stream';
+}
+
+/**
+ * Darf die Objekt-URL als eigenes Dokument geoeffnet werden („Neuer Tab")?
+ * PDF und Rasterbilder ja. SVG nicht: im `<img>` ist es ein Bild, als eigenes
+ * Dokument fuehrt es eingebettete Skripte aus.
+ */
+export function eigenesDokumentErlaubt(typ: string): boolean {
+  return typ === 'application/pdf' || RASTER_TYPEN.has(typ);
+}
+
 /**
  * Bytes als Text lesen — mit der Kodierung, die die XML-Deklaration nennt
  * (XJustiz-Nachrichten sind UTF-8, Altbestand gelegentlich ISO-8859-1).

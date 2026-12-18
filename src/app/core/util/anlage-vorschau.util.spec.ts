@@ -1,4 +1,11 @@
-import { alsText, endung, groesseText, vorschauArt } from './anlage-vorschau.util';
+import {
+  alsText,
+  eigenesDokumentErlaubt,
+  endung,
+  groesseText,
+  vorschauArt,
+  vorschauTyp,
+} from './anlage-vorschau.util';
 
 describe('anlage-vorschau.util', () => {
   it('Endung entscheidet vor dem MIME-Typ', () => {
@@ -14,6 +21,27 @@ describe('anlage-vorschau.util', () => {
     expect(vorschauArt('datei', 'image/tiff')).toBe('binaer');
     expect(vorschauArt('scan.tif', 'image/tiff')).toBe('binaer');
     expect(vorschauArt('datei')).toBe('binaer');
+  });
+
+  it('vorschauTyp kommt aus der festen Tabelle, nie aus dem Upload', () => {
+    // Ein als HTML abgelegtes „Bild" darf nicht als Seite der Anwendung laufen.
+    expect(vorschauTyp('bild', 'bild.png', 'text/html')).toBe('image/png');
+    expect(vorschauTyp('bild', 'foto.JPG', 'application/octet-stream')).toBe('image/jpeg');
+    expect(vorschauTyp('pdf', 'a.pdf', 'text/html')).toBe('application/pdf');
+    // Ohne Endung zaehlt der MIME-Typ nur, wenn er ein bekanntes Rasterbild ist.
+    expect(vorschauTyp('bild', 'datei', 'image/webp')).toBe('image/webp');
+    expect(vorschauTyp('bild', 'datei', 'image/x-unbekannt')).toBe('application/octet-stream');
+    expect(vorschauTyp('xml', 'n.xml', 'text/html')).toBe('application/octet-stream');
+  });
+
+  it('SVG bleibt Bild, aber nie eigenes Dokument (Skripte)', () => {
+    expect(vorschauTyp('bild', 'skizze.svg', 'text/html')).toBe('image/svg+xml');
+    expect(vorschauTyp('bild', 'datei', 'image/svg+xml')).toBe('image/svg+xml');
+    expect(eigenesDokumentErlaubt('image/svg+xml')).toBeFalse();
+    expect(eigenesDokumentErlaubt('application/octet-stream')).toBeFalse();
+    expect(eigenesDokumentErlaubt('text/html')).toBeFalse();
+    expect(eigenesDokumentErlaubt('image/png')).toBeTrue();
+    expect(eigenesDokumentErlaubt('application/pdf')).toBeTrue();
   });
 
   it('endung: klein, ohne Punkt, leer ohne Punkt', () => {

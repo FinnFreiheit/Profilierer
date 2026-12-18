@@ -125,7 +125,7 @@ Der Arbeitsstand wird bei jeder Änderung automatisch im Browser gesichert (Anze
 
 Dasselbe gibt es für eine **einzelne Testnachricht**: im ⋯-Menü ihrer Kachel im Testdatenspeicher und im „Weiteres"-Menü einer geöffneten Nachricht. Der Link hat die Form `…/profilierer/?testnachricht=<id>` und öffnet sie wie ein Klick auf ihre Kachel — geführt erstellte Nachrichten werden im geführten Durchlauf fortgesetzt, alle anderen betrachtend im Baum. Ist die Nachricht inzwischen gelöscht, bleibt der Testdatenspeicher mit einem Hinweis stehen. Wer eine unveränderliche Fassung weitergeben will, lädt das XML herunter oder nutzt die **Freigabe**.
 
-Voraussetzung ist, dass der Empfänger dieselbe Instanz erreicht (im Betrieb `xjw.freiheits.de/profilierer`). Nach dem Öffnen verschwindet der Parameter aus der Adresszeile, damit ein späteres Neuladen den dann gewählten Stand zeigt.
+Voraussetzung ist, dass der Empfänger dieselbe Instanz erreicht. Nach dem Öffnen verschwindet der Parameter aus der Adresszeile, damit ein späteres Neuladen den dann gewählten Stand zeigt.
 
 ## Versionsvergleich (Diff)
 

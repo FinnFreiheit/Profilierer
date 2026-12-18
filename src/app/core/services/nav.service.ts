@@ -17,6 +17,40 @@ export class NavService {
   private readonly tree = inject(TreeService);
   private readonly diff = inject(DiffService);
 
+  /**
+   * Rueckfrage vor der Nachrichtenwahl im Editor (Nachrichtenwaehler, Suche).
+   *
+   * `loadMessage` leert die Profilierung. Ist dabei eine aus der Bibliothek
+   * geoeffnet, schreibt der Autosave den leeren Stand ueber ihren Eintrag —
+   * Name, Angaben und alle Antworten waeren ohne Rueckweg verloren. Ebenso
+   * endet eine offene Testnachricht. Gibt false zurueck, wenn nichts geschehen
+   * soll: bei „Abbrechen" und wenn die offene Profilierung diese Nachricht
+   * bereits traegt (die erneute Wahl haette sie ebenfalls geleert).
+   */
+  darfNachrichtWechseln(name: string): boolean {
+    if (this.state.schemaView()) return true;
+    if (this.state.activeProfileId()) {
+      if (name === this.state.msgName()) return false;
+      const titel = this.state.meta().name
+        ? `„${this.state.meta().name}“`
+        : 'Die offene Profilierung';
+      return confirm(
+        `Nachrichtentyp auf ${name} wechseln?\n\n` +
+          `${titel} wird dabei geleert: Name, Angaben, Antworten und Ausprägungen ` +
+          `gehen verloren und lassen sich nur aus einer früheren Fassung zurückholen.\n\n` +
+          `Für ein weiteres Szenario stattdessen in der Übersicht „+ Neues Profil“ wählen.`,
+      );
+    }
+    if (this.state.messageEdit() || this.state.messageCreate()) {
+      return confirm(
+        `Nachrichtentyp auf ${name} wechseln?\n\n` +
+          `Die geöffnete Testnachricht wird dabei geschlossen; ` +
+          `was noch nicht im Testdaten-Speicher liegt, geht verloren.`,
+      );
+    }
+    return true;
+  }
+
   /** loadMessage (Z.1732-1743): Nachricht laden und Baum aufbauen. */
   loadMessage(name: string, keepProfile = false): void {
     const idx = this.state.idx();

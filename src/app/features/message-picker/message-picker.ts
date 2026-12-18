@@ -78,6 +78,8 @@ export class MessagePicker {
     this.pos.set({ left: r.left, top: r.bottom + 4 });
     this.filter.set('');
     this.open.set(true);
+    // Wer den Waehler oeffnet, will tippen: der Fokus bliebe sonst auf dem Knopf.
+    setTimeout(() => document.getElementById('msgSearch')?.focus());
   }
 
   protected close(): void {
@@ -90,6 +92,7 @@ export class MessagePicker {
 
   protected select(name: string): void {
     this.close();
+    if (!this.nav.darfNachrichtWechseln(name)) return;
     this.nav.loadMessage(name);
     // Neue Profilierung: Pflichtelemente sofort als "zwingend" vorbelegen —
     // entfaellt in der reinen Schema-Ansicht (dort gibt es keine Profilierung).

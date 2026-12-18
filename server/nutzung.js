@@ -35,7 +35,16 @@ const BEKANNT = new Set([
   'vorgabe',
   'profil',
   'files',
+  'anlagen',
+  'einbindungen',
+  'erzeugen',
+  'sendung',
+  'pruefung',
+  'vorfahren',
 ]);
+
+/** Nach diesen Segmenten folgt ein frei gewaehlter Dateiname. */
+const VOR_DATEINAME = new Set(['anlagen', 'einbindungen']);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERSION = /^\d+(\.\d+)+$/;
@@ -63,12 +72,15 @@ export function normalisiereRoute(method, pfad) {
   const segmente = pfad.split('/').filter(Boolean).slice(1);
   if (!segmente.length) return null;
   if (m === 'GET' && segmente[0] === 'kennzahlen') return null;
+  // Die Ueberwachung fragt im Minutentakt — das ist keine Nutzung.
+  if (segmente[0] === 'health') return null;
   // Tiefste echte Route: profiles/:id/versions/:vid/restore.
   if (segmente.length > 5) return `${m} /api/sonstige`;
 
   const teile = [];
-  for (const s of segmente) {
-    if (UUID.test(s)) teile.push(':id');
+  for (const [i, s] of segmente.entries()) {
+    if (i > 0 && VOR_DATEINAME.has(segmente[i - 1])) teile.push(':dateiname');
+    else if (UUID.test(s)) teile.push(':id');
     else if (VERSION.test(s)) teile.push(':version');
     else if (BEKANNT.has(s)) teile.push(s);
     else return `${m} /api/sonstige`;
